@@ -8,3 +8,4 @@ export * from "./vehicle-avatar";
 export * from "./radio-button";
 export * from "./ptt-button-visual";
 export * from "./section-header";
+export * from "./convoy-radar-visual";
