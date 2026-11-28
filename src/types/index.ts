@@ -1,7 +1,7 @@
 /**
  * VAYRO Core Domain Types & Interfaces
  * 
- * Strict TypeScript models for future convoy coordination phases.
+ * Strict TypeScript models for convoy coordination and guest onboarding.
  */
 
 /**
@@ -10,14 +10,37 @@
 export type ConvoyRole = "lead" | "tail" | "member";
 
 /**
- * Guest Profile
+ * Vehicle Classification
+ */
+export type VehicleType = "car" | "motorcycle" | "other";
+
+/**
+ * Onboarding Flow Intent
+ */
+export type OnboardingIntent = "create" | "join";
+
+/**
+ * Temporary Client-Side Guest Profile
+ * 
+ * Note: This represents temporary client-side onboarding state and does NOT
+ * constitute authenticated identity or a server-backed account.
  */
 export interface GuestProfile {
-  id: string;
+  displayName: string;
   callsign: string;
-  avatarColor: string;
-  vehicleType?: "car" | "motorcycle" | "other";
-  joinedAt: number;
+  vehicleType: VehicleType;
+  vehicleLabel?: string;
+  avatarColor?: string;
+  createdAt: number;
+}
+
+/**
+ * Form Input Data for Guest Onboarding
+ */
+export interface GuestProfileInput {
+  displayName: string;
+  vehicleType: VehicleType;
+  vehicleLabel?: string;
 }
 
 /**

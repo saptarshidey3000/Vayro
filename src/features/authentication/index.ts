@@ -1,7 +1,12 @@
 /**
  * Authentication & Guest Onboarding Domain
  * 
- * Target Phase: Phase 03
- * Scope: Anonymous guest identity, callsign selection, avatar colors, guest session lifecycle.
+ * Scope:
+ * - Temporary client-side guest profiles (displayName, vehicleType, vehicleLabel)
+ * - Local storage isolation for guest sessions
+ * - Smooth transition to Supabase anonymous credentials in Phase 05
  */
+
 export const FEATURE_AUTHENTICATION = "authentication";
+export * from "@/stores/guest-store";
+export * from "@/lib/storage/guest-storage";
