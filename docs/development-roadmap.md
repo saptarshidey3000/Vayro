@@ -12,7 +12,7 @@
 | :--- | :--- | :--- | :--- |
 | **Phase 01** | **Project Foundation** | **Completed** | Architecture, dependencies, engineering standards, design tokens, verification. |
 | **Phase 02** | **Design System & UI Foundation** | **Completed** | Design tokens, core UI kit, mobile-first touch controls, specialized VAYRO primitives, showcase. |
-| **Phase 03** | **Welcome Screen & Guest Onboarding** | Pending | Frictionless entry, callsign selection, avatar colors, guest profile store. |
+| **Phase 03** | **Welcome Screen & Guest Onboarding** | **Completed** | Frictionless entry, callsign selection, avatar colors, guest profile store, radar visual. |
 | **Phase 04** | **Room Creation & Joining** | Pending | 6-character room codes, shareable invites, room lobbies, member role management. |
 | **Phase 05** | **Supabase Integration** | Pending | PostgreSQL schema, Row Level Security policies, database migrations, Edge Functions. |
 | **Phase 06** | **Live Group Synchronization** | Pending | Realtime presence, member connection states, transient telemetry broadcasts. |
@@ -49,12 +49,17 @@
 - [x] Comprehensive developer showcase at `/dev/design-system`.
 - [x] Strict TypeScript, ESLint, and production build verification.
 
-### Phase 03: Welcome Screen and Guest Onboarding
-- Zero-friction guest access (no forced password registration).
-- Driver callsign creation with automated sanitization.
-- Vehicle type selection (Sport Car, SUV, Cruiser, Sportbike, etc.).
-- Avatar accent color allocation.
-- Local storage profile persistence via Zustand.
+### Phase 03: Welcome Screen and Guest Onboarding (Completed)
+- [x] Zero-friction guest access without mandatory registration or passwords.
+- [x] Official VAYRO Welcome Screen (`/`) with brand header, automotive radar visual, and CTAs.
+- [x] ConvoyRadarVisual component (100% SVG/CSS radar display with 3 vehicle telemetry nodes).
+- [x] Dedicated Guest Onboarding route (`/onboarding`) supporting `?intent=create` and `?intent=join`.
+- [x] Driver callsign input with real-time length, trimming, and validation.
+- [x] Tactile vehicle class selector (Car, Motorcycle, Other) with custom icons.
+- [x] Optional vehicle name / label input.
+- [x] Client-side guest profile store (Zustand) with isolated browser storage abstraction (`guestStorage`).
+- [x] Post-onboarding next-step completion view with seamless Phase 04 transition boundary.
+- [x] Strict TypeScript, ESLint, and Next.js production build verification.
 
 ### Phase 04: Room Creation and Joining
 - Cryptographically sound, collision-resistant 6-character convoy code generation.

@@ -2,15 +2,16 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { FormHelper } from "@/components/ui/form-helper";
 import { SectionContainer } from "@/components/ui/section-container";
 import { VayroLogo, VehicleAvatar } from "@/components/shared";
 import { useGuestStore } from "@/stores/guest-store";
+import { guestStorage } from "@/lib/storage/guest-storage";
 import { VehicleType, OnboardingIntent } from "@/types";
 import {
   ArrowLeft,
@@ -20,37 +21,28 @@ import {
   Check,
   ShieldCheck,
   Compass,
-  Radio,
   ArrowRight,
   Sparkles,
 } from "lucide-react";
 
 function OnboardingContent() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const intentParam = (searchParams.get("intent") as OnboardingIntent) || "create";
 
-  const { profile, setProfile, setIntent, hydrate, isHydrated } = useGuestStore();
+  const { profile, setProfile, setIntent } = useGuestStore();
 
-  const [displayName, setDisplayName] = React.useState("");
-  const [vehicleType, setVehicleType] = React.useState<VehicleType>("car");
-  const [vehicleLabel, setVehicleLabel] = React.useState("");
+  const [displayName, setDisplayName] = React.useState(() => {
+    return guestStorage.getProfile()?.displayName || "";
+  });
+  const [vehicleType, setVehicleType] = React.useState<VehicleType>(() => {
+    return guestStorage.getProfile()?.vehicleType || "car";
+  });
+  const [vehicleLabel, setVehicleLabel] = React.useState(() => {
+    return guestStorage.getProfile()?.vehicleLabel || "";
+  });
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [isCompleted, setIsCompleted] = React.useState(false);
   const [touched, setTouched] = React.useState(false);
-
-  // Hydrate store on mount and populate form if profile exists
-  React.useEffect(() => {
-    hydrate();
-  }, [hydrate]);
-
-  React.useEffect(() => {
-    if (isHydrated && profile) {
-      setDisplayName(profile.displayName);
-      setVehicleType(profile.vehicleType);
-      setVehicleLabel(profile.vehicleLabel || "");
-    }
-  }, [isHydrated, profile]);
 
   React.useEffect(() => {
     if (intentParam === "create" || intentParam === "join") {

@@ -31,9 +31,9 @@ export interface GuestState {
 }
 
 export const useGuestStore = create<GuestState>((set, get) => ({
-  profile: null,
+  profile: typeof window !== "undefined" ? guestStorage.getProfile() : null,
   intent: null,
-  isHydrated: false,
+  isHydrated: typeof window !== "undefined",
 
   setProfile: (input: GuestProfileInput) => {
     const existing = get().profile;
@@ -64,7 +64,7 @@ export const useGuestStore = create<GuestState>((set, get) => ({
   },
 
   hydrate: () => {
-    if (get().isHydrated) return;
+    if (get().isHydrated && get().profile) return;
     const stored = guestStorage.getProfile();
     set({ profile: stored, isHydrated: true });
   },
