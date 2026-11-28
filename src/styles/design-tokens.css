@@ -1,0 +1,75 @@
+/* ==============================================================================
+   VAYRO — Design Tokens & Semantic Variables
+   Official Brand Direction: Premium Automotive Technology
+   ============================================================================== */
+
+:root {
+  /* Core Surface & Canvas Colors */
+  --background: #0B1219;
+  --background-secondary: #111C27;
+  --surface: #111C27;
+  --surface-elevated: #1B2936;
+  --surface-glass: rgba(27, 41, 54, 0.75);
+  --card: #1B2936;
+  --card-foreground: #E5EDF4;
+  --popover: #111C27;
+  --popover-foreground: #E5EDF4;
+
+  /* Typography Colors */
+  --foreground: #E5EDF4;
+  --text-primary: #E5EDF4;
+  --text-secondary: #91A2B2;
+  --muted: #111C27;
+  --muted-foreground: #91A2B2;
+
+  /* Borders & Dividers */
+  --border: #293B4B;
+  --border-subtle: rgba(41, 59, 75, 0.6);
+  --border-glass: rgba(54, 201, 149, 0.2);
+  --input: #293B4B;
+  --ring: #36C995;
+
+  /* Action & Brand Accents */
+  --primary: #36C995;
+  --primary-foreground: #0B1219;
+  --secondary: #1B2936;
+  --secondary-foreground: #E5EDF4;
+  --accent: #1B2936;
+  --accent-foreground: #36C995;
+
+  /* Status Tokens */
+  --success: #36C995;
+  --success-foreground: #0B1219;
+  --warning: #F0B65B;
+  --warning-foreground: #0B1219;
+  --destructive: #EF6868;
+  --destructive-foreground: #FFFFFF;
+  --info: #70A9E8;
+  --info-foreground: #0B1219;
+
+  /* Border Radii (Automotive Curvature) */
+  --radius-xs: 4px;
+  --radius-sm: 8px;     /* Small controls, badges */
+  --radius: 12px;       /* Buttons, input fields */
+  --radius-md: 16px;    /* Standard cards, dialogs */
+  --radius-lg: 20px;    /* Large containers, bottom sheets */
+  --radius-full: 9999px;
+
+  /* Typography */
+  --font-inter: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+
+  /* Shadows (Restrained Dark Depth) */
+  --shadow-subtle: 0 1px 3px 0 rgba(0, 0, 0, 0.4);
+  --shadow-card: 0 4px 16px 0 rgba(0, 0, 0, 0.5);
+  --shadow-elevated: 0 8px 24px 0 rgba(0, 0, 0, 0.6);
+  --shadow-glow: 0 0 20px rgba(54, 201, 149, 0.15);
+  --shadow-glow-active: 0 0 28px rgba(54, 201, 149, 0.35);
+
+  /* Touch Targets & Safe Areas */
+  --touch-target-min: 44px;
+  --touch-target-primary: 48px;
+  --touch-target-ptt: 72px;
+  --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-area-top: env(safe-area-inset-top, 0px);
+}
