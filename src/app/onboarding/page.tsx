@@ -154,43 +154,55 @@ function OnboardingContent() {
               </div>
             </Card>
 
-            {/* Phase 04 Boundary Notice */}
+            {/* Convoy Readiness Notice */}
             <Card variant="subtle" className="p-4 text-left border-border/80">
               <div className="flex items-start gap-3">
                 <Compass className="h-5 w-5 text-primary shrink-0 mt-0.5" />
                 <div className="space-y-1">
                   <span className="text-xs font-bold text-foreground uppercase tracking-wider block">
-                    Next Phase: Room Creation & Joining (Phase 04)
+                    Next Step: {intentParam === "create" ? "Configure Your Convoy" : "Enter Room Code"}
                   </span>
                   <p className="text-xs text-muted-foreground leading-relaxed">
-                    Target Intent:{" "}
+                    Target Flow:{" "}
                     <strong className="text-primary font-mono uppercase">
                       {intentParam === "create" ? "Create a Room" : "Join a Room"}
                     </strong>
-                    . In Phase 04, this profile will connect to real-time travel rooms, 6-character convoy
-                    codes, and convoy lobbies.
+                    . You can proceed directly to setup or join your crew.
                   </p>
                 </div>
               </div>
             </Card>
 
             {/* Actions */}
-            <div className="flex flex-col sm:flex-row gap-3 pt-2">
-              <Button
-                variant="outline"
-                size="lg"
-                className="w-full sm:flex-1"
-                onClick={() => setIsCompleted(false)}
+            <div className="space-y-3 pt-2">
+              <Link
+                href={intentParam === "create" ? "/create-room" : "/join-room"}
+                className="w-full block"
               >
-                Edit Profile
-              </Button>
-
-              <Link href="/" className="w-full sm:flex-1">
-                <Button size="lg" className="w-full">
-                  <span>Return to Home</span>
+                <Button size="xl" className="w-full shadow-glow">
+                  <span>
+                    {intentParam === "create" ? "Proceed to Create Room" : "Proceed to Join Room"}
+                  </span>
                   <ArrowRight className="h-4 w-4 ml-1" />
                 </Button>
               </Link>
+
+              <div className="flex flex-col sm:flex-row gap-3">
+                <Button
+                  variant="outline"
+                  size="lg"
+                  className="w-full sm:flex-1"
+                  onClick={() => setIsCompleted(false)}
+                >
+                  Edit Profile
+                </Button>
+
+                <Link href="/" className="w-full sm:flex-1">
+                  <Button variant="ghost" size="lg" className="w-full">
+                    <span>Return to Home</span>
+                  </Button>
+                </Link>
+              </div>
             </div>
           </SectionContainer>
         </main>

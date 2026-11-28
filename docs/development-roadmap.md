@@ -13,7 +13,7 @@
 | **Phase 01** | **Project Foundation** | **Completed** | Architecture, dependencies, engineering standards, design tokens, verification. |
 | **Phase 02** | **Design System & UI Foundation** | **Completed** | Design tokens, core UI kit, mobile-first touch controls, specialized VAYRO primitives, showcase. |
 | **Phase 03** | **Welcome Screen & Guest Onboarding** | **Completed** | Frictionless entry, callsign selection, avatar colors, guest profile store, radar visual. |
-| **Phase 04** | **Room Creation & Joining** | Pending | 6-character room codes, shareable invites, room lobbies, member role management. |
+| **Phase 04** | **Room Creation & Joining** | **Completed** | 6-character room codes, shareable invites, room lobbies, member role management. |
 | **Phase 05** | **Supabase Integration** | Pending | PostgreSQL schema, Row Level Security policies, database migrations, Edge Functions. |
 | **Phase 06** | **Live Group Synchronization** | Pending | Realtime presence, member connection states, transient telemetry broadcasts. |
 | **Phase 07** | **Live Location Tracking & Maps** | Pending | Geolocation API sampling, MapLibre GL JS vector maps, convoy pins, separation distances. |
@@ -61,11 +61,16 @@
 - [x] Post-onboarding next-step completion view with seamless Phase 04 transition boundary.
 - [x] Strict TypeScript, ESLint, and Next.js production build verification.
 
-### Phase 04: Room Creation and Joining
-- Cryptographically sound, collision-resistant 6-character convoy code generation.
-- One-tap room joining via URL parameters and QR code generation.
-- Convoy lobby screen: roster of joined drivers, readiness toggles.
-- Convoy leader controls (kick member, lock room, transfer lead).
+### Phase 04: Room Creation and Joining (Completed)
+- [x] Room domain model & room-code utility (`VY-XXXXXX` unambiguous alphabet).
+- [x] Decoupled repository contract (`IRoomRepository`) and local implementation (`LocalRoomRepository`).
+- [x] Create Room screen (`/create-room`) with convoy type selection, size limits, and host assignment.
+- [x] Join Room screen (`/join-room`) with auto-normalizing code input and locally active room scanner.
+- [x] Convoy Lobby screen (`/room/[code]`) with readiness HUD, invitation sharing, and formation roster.
+- [x] Tactile readiness toggling and automatic host transfer / closure on member departure.
+- [x] Host management controls: convoy settings, role assignment (`LEAD`, `TAIL`, `CREW`), member kicking.
+- [x] Seamless onboarding flow integration: returning guests bypass onboarding; completed onboarding advances to target room intent.
+- [x] Strict TypeScript, ESLint, and Next.js production build verification.
 
 ### Phase 05: Supabase Integration
 - PostgreSQL database schemas for rooms, participants, and session telemetry.

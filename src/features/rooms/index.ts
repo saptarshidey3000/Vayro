@@ -1,7 +1,5 @@
-/**
- * Rooms & Convoy Sessions Domain
- * 
- * Target Phase: Phase 04
- * Scope: Room code generation, room joining, convoy role allocation (lead/tail/member).
- */
-export const FEATURE_ROOMS = "rooms";
+export * from "./types";
+export * from "./utils/room-code";
+export * from "./repositories/room-repository";
+export * from "./services/room-service";
+export * from "./hooks/use-room";

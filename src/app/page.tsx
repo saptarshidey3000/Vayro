@@ -89,14 +89,20 @@ export default function WelcomePage() {
           {/* Primary Action Section */}
           <div className="flex flex-col items-center space-y-3 w-full max-w-md mx-auto pt-2">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
-              <Link href="/onboarding?intent=create" className="w-full">
+              <Link
+                href={isHydrated && profile ? "/create-room" : "/onboarding?intent=create"}
+                className="w-full"
+              >
                 <Button size="xl" className="w-full shadow-glow">
                   <span>Create a Room</span>
                   <ArrowRight className="h-4 w-4 ml-1" />
                 </Button>
               </Link>
 
-              <Link href="/onboarding?intent=join" className="w-full">
+              <Link
+                href={isHydrated && profile ? "/join-room" : "/onboarding?intent=join"}
+                className="w-full"
+              >
                 <Button size="xl" variant="outline" className="w-full">
                   <span>Join a Room</span>
                   <Navigation className="h-4 w-4 ml-1" />
