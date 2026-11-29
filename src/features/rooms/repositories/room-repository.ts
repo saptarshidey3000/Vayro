@@ -104,7 +104,7 @@ export interface IRoomRepository {
 
   leaveRoom(
     roomId: string,
-    guestId: string
+    guestId?: string
   ): Promise<{ roomClosed: boolean; newHostId?: string }>;
 
   listActiveRooms(): Promise<Room[]>;

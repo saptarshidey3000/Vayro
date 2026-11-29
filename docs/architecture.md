@@ -171,10 +171,10 @@ Client boundaries are placed strictly where browser APIs and interaction are req
 | shadcn/ui Foundation & Button/Card | **Implemented** | Phase 01 |
 | Modular Folder Structure & Types | **Implemented** | Phase 01 |
 | Environment Variable Schema | **Implemented** | Phase 01 |
-| Design System & UI Components | Planned | Phase 02 |
-| Anonymous Guest Onboarding | Planned | Phase 03 |
-| Room Creation & Joining | Planned | Phase 04 |
-| Supabase Backend & RLS | Planned | Phase 05 |
+| Design System & UI Components | **Implemented** | Phase 02 |
+| Anonymous Guest Onboarding | **Implemented** | Phase 03 |
+| Room Creation & Joining | **Implemented** | Phase 04 |
+| Supabase Backend & RLS | **Implemented** | Phase 05 |
 | Realtime Group Synchronization | Planned | Phase 06 |
 | MapLibre GL JS Convoy Map | Planned | Phase 07 |
 | LiveKit Push-to-Talk Voice | Planned | Phase 08 |

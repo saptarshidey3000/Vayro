@@ -17,6 +17,7 @@ export interface UseRoomReturn {
   totalMembersCount: number;
   isReady: boolean;
   canStartConvoy: boolean;
+  isCloudBackend: boolean;
   refresh: () => Promise<void>;
   toggleReadiness: () => Promise<void>;
   updateRoom: (updates: UpdateRoomInput) => Promise<void>;
@@ -89,13 +90,19 @@ export function useRoom(roomCode?: string): UseRoomReturn {
       void fetchRoomData();
     };
 
+    const handleFocus = () => {
+      void fetchRoomData();
+    };
+
     window.addEventListener("storage", handleStorageChange);
     window.addEventListener("vayro:room_updated", handleCustomChange);
+    window.addEventListener("focus", handleFocus);
 
     return () => {
       isMounted = false;
       window.removeEventListener("storage", handleStorageChange);
       window.removeEventListener("vayro:room_updated", handleCustomChange);
+      window.removeEventListener("focus", handleFocus);
     };
   }, [fetchRoomData]);
 
@@ -121,6 +128,7 @@ export function useRoom(roomCode?: string): UseRoomReturn {
   const totalMembersCount = members.length;
   const isReady = currentMember?.readiness === "ready";
   const canStartConvoy = isHost && readyMembersCount > 0;
+  const isCloudBackend = React.useMemo(() => roomService.isCloudBackend(), []);
 
   // Actions
   const toggleReadiness = React.useCallback(async () => {
@@ -199,6 +207,7 @@ export function useRoom(roomCode?: string): UseRoomReturn {
     totalMembersCount,
     isReady,
     canStartConvoy,
+    isCloudBackend,
     refresh: fetchRoomData,
     toggleReadiness,
     updateRoom,

@@ -14,7 +14,7 @@
 | **Phase 02** | **Design System & UI Foundation** | **Completed** | Design tokens, core UI kit, mobile-first touch controls, specialized VAYRO primitives, showcase. |
 | **Phase 03** | **Welcome Screen & Guest Onboarding** | **Completed** | Frictionless entry, callsign selection, avatar colors, guest profile store, radar visual. |
 | **Phase 04** | **Room Creation & Joining** | **Completed** | 6-character room codes, shareable invites, room lobbies, member role management. |
-| **Phase 05** | **Supabase Integration** | Pending | PostgreSQL schema, Row Level Security policies, database migrations, Edge Functions. |
+| **Phase 05** | **Supabase Integration** | **Completed** | PostgreSQL schema, Row Level Security policies, database migrations, atomic RPCs. |
 | **Phase 06** | **Live Group Synchronization** | Pending | Realtime presence, member connection states, transient telemetry broadcasts. |
 | **Phase 07** | **Live Location Tracking & Maps** | Pending | Geolocation API sampling, MapLibre GL JS vector maps, convoy pins, separation distances. |
 | **Phase 08** | **Push-to-Talk Communication** | Pending | LiveKit WebRTC audio rooms, PTT hold-to-talk controls, speaker audio squelch. |
@@ -72,11 +72,17 @@
 - [x] Seamless onboarding flow integration: returning guests bypass onboarding; completed onboarding advances to target room intent.
 - [x] Strict TypeScript, ESLint, and Next.js production build verification.
 
-### Phase 05: Supabase Integration
-- PostgreSQL database schemas for rooms, participants, and session telemetry.
-- Row Level Security (RLS) policies enforcing room membership access controls.
-- Supabase client and server-side authentication with anonymous credentials.
-- Database migrations pipeline.
+### Phase 05: Supabase Integration (Completed)
+- [x] Official Supabase client integration layer (`@supabase/ssr` & `@supabase/supabase-js`).
+- [x] Anonymous authentication (`getOrCreateAnonymousSession`) establishing real backend identity without passwords.
+- [x] Version-controlled PostgreSQL migrations (`supabase/migrations/20261129000001_create_rooms_and_members.sql`).
+- [x] Non-recursive Row Level Security (RLS) policies protecting private rooms and member rosters.
+- [x] Atomic stored procedures / RPCs: `create_room_with_host`, `join_room_atomic`, `leave_room_atomic`, `update_room_settings`, `update_member_readiness_atomic`, `update_member_role_atomic`, `remove_member_atomic`, `get_room_by_code_public`.
+- [x] `SupabaseRoomRepository` implementing `IRoomRepository` with automated room code collision retries and type mappers.
+- [x] Composite room service automatically activating Supabase when credentials exist with strict, zero-silent-fallback error surfacing.
+- [x] Connected all room screens (`/create-room`, `/join-room`, `/room/[code]`) with dynamic cloud/local badges and manual roster sync.
+- [x] Comprehensive setup documentation in `docs/supabase-setup.md`.
+- [x] Strict TypeScript, ESLint, unit tests, and production build verification.
 
 ### Phase 06: Live Group Synchronization
 - Supabase Realtime channel integration for presence tracking.

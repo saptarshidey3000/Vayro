@@ -46,6 +46,7 @@ export interface Database {
           created_at?: string;
           updated_at?: string;
         };
+        Relationships: [];
       };
       room_members: {
         Row: {
@@ -93,8 +94,18 @@ export interface Database {
           readiness?: "ready" | "not_ready";
           joined_at?: string;
         };
+        Relationships: [
+          {
+            foreignKeyName: "room_members_room_id_fkey";
+            columns: ["room_id"];
+            isOneToOne: false;
+            referencedRelation: "rooms";
+            referencedColumns: ["id"];
+          }
+        ];
       };
     };
+    Views: Record<string, never>;
     Functions: {
       create_room_with_host: {
         Args: {

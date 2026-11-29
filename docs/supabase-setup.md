@@ -1,0 +1,149 @@
+# VAYRO — Supabase Integration & Setup Guide
+
+> **Product:** VAYRO — MOVE AS ONE.  
+> **Phase:** 05 — Supabase Integration & Shared Room Backend  
+> **Architecture:** Supabase PostgreSQL, Anonymous Authentication, Row Level Security (RLS) & Atomic RPCs
+
+---
+
+## 1. Overview
+
+Phase 05 connects VAYRO to Supabase PostgreSQL, enabling different drivers and passengers on different devices (smartphones, tablets, desktops) to share the same convoy room in real time.
+
+When Supabase credentials are configured in `.env.local`, VAYRO automatically switches from local in-browser mode to the persistent cloud backend.
+
+---
+
+## 2. Setting Up Your Supabase Project (Step-by-Step)
+
+### Step 1: Create a Free Supabase Project
+1. Go to [https://supabase.com](https://supabase.com) and sign in or create a free account.
+2. Click **"New Project"**.
+3. Set a Project Name (e.g. `vayro-production` or `vayro-dev`).
+4. Set a strong Database Password (store this securely).
+5. Choose a region closest to your target driving groups.
+6. Click **"Create new project"** (takes ~1-2 minutes to provision).
+
+---
+
+### Step 2: Retrieve API Credentials
+1. In your Supabase Project Dashboard, navigate to **Project Settings** (gear icon at bottom left).
+2. Click on **"API"** under Configuration.
+3. Locate:
+   - **Project URL:** `https://your-project-id.supabase.co`
+   - **Project API Keys -> `anon` / `public`:** `eyJh...`
+4. Open [.env.local](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/.env.local) in your VAYRO repository and paste them:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://your-project-id.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJh...your-anon-key...
+```
+
+---
+
+### Step 3: Enable Anonymous Authentication
+VAYRO offers frictionless, zero-registration guest access for drivers:
+1. In your Supabase Dashboard, click on **Authentication** in the sidebar.
+2. Under Configuration, click **Providers**.
+3. Locate **"Anonymous"** in the list of providers.
+4. Toggle **"Enable Anonymous Sign-ins"** to **ON**.
+5. Click **Save**.
+
+> [!IMPORTANT]
+> If Anonymous Sign-in is not enabled in your Supabase project, room creation and joining will throw an explicit configuration error directing you to enable this toggle.
+
+---
+
+### Step 4: Execute Database Migrations
+1. In the Supabase Dashboard, click on **SQL Editor** in the left sidebar.
+2. Click **"New query"**.
+3. Open the migration file:
+   [supabase/migrations/20261129000001_create_rooms_and_members.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000001_create_rooms_and_members.sql)
+4. Copy the entire file contents and paste them into the SQL Editor.
+5. Click **"Run"** (or press Ctrl+Enter).
+6. Verify output confirms:
+   - `rooms` table created with constraints and indexes.
+   - `room_members` table created with constraints and cascade delete.
+   - Row Level Security (RLS) enabled on both tables.
+   - Non-recursive RLS policies applied.
+   - 8 atomic stored procedures created (`create_room_with_host`, `join_room_atomic`, `leave_room_atomic`, etc.).
+
+---
+
+## 3. Database Schema Reference
+
+### `rooms` Table
+
+| Column | Type | Constraints | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | UUID | PRIMARY KEY, DEFAULT gen_random_uuid() | Unique room identifier |
+| `code` | TEXT | NOT NULL, UNIQUE | 6-character room code (`VY-XXXXXX`) |
+| `name` | TEXT | NOT NULL (3–40 chars) | Convoy title / callout |
+| `description` | TEXT | NULLABLE (max 120 chars) | Route notes / radio channel |
+| `convoy_type` | TEXT | CHECK in ('car', 'motorcycle', 'mixed', 'roadtrip') | Formation category |
+| `max_members` | INTEGER | CHECK (>= 2 AND <= 20) | Maximum vehicle capacity |
+| `status` | TEXT | CHECK in ('active', 'closed') | Room operational state |
+| `host_user_id` | UUID | NOT NULL | Authenticated Supabase user ID of current host |
+| `created_at` | TIMESTAMPTZ | NOT NULL, DEFAULT now() | Room creation timestamp |
+| `updated_at` | TIMESTAMPTZ | NOT NULL, DEFAULT now() | Last update timestamp |
+
+### `room_members` Table
+
+| Column | Type | Constraints | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | UUID | PRIMARY KEY, DEFAULT gen_random_uuid() | Unique membership record |
+| `room_id` | UUID | FK -> rooms(id) ON DELETE CASCADE | Target convoy room |
+| `user_id` | UUID | NOT NULL | Authenticated Supabase user ID |
+| `guest_id` | TEXT | NOT NULL | Driver display name / callsign |
+| `display_name` | TEXT | NOT NULL | Driver name |
+| `callsign` | TEXT | NOT NULL | Convoy radio callsign |
+| `vehicle_type` | TEXT | CHECK in ('car', 'motorcycle', 'other', 'suv', 'truck', 'lead') | Vehicle classification |
+| `vehicle_label` | TEXT | NULLABLE | Specific vehicle model (e.g. BMW M3) |
+| `avatar_color` | TEXT | NULLABLE | Hex color code |
+| `role` | TEXT | CHECK in ('host', 'lead', 'tail', 'member') | Tactical convoy role |
+| `is_host` | BOOLEAN | NOT NULL, DEFAULT false | Convoy host flag |
+| `readiness` | TEXT | CHECK in ('ready', 'not_ready') | Departure preparation state |
+| `joined_at` | TIMESTAMPTZ | NOT NULL, DEFAULT now() | Enrollment timestamp |
+
+---
+
+## 4. Row Level Security (RLS) Architecture
+
+To prevent recursive policy loops in PostgreSQL while strictly protecting driver privacy:
+
+1. **No Public Enumeration:** Unauthenticated visitors cannot browse private room records or member rosters.
+2. **Non-recursive Member Query:** `rooms` policies check membership against `room_members` directly using `auth.uid()`, with zero cyclical dependencies.
+3. **Safe Pre-join Lookup:** The `get_room_by_code_public(p_code)` stored procedure returns only safe, sanitized metadata (room title, convoy type, current member count, max capacity) so drivers can inspect a convoy before joining without exposing member details to non-members.
+4. **Host Authorization:** Sensitive operations (updating convoy name, closing convoy, assigning roles, kicking members) enforce `auth.uid() = host_user_id` directly in database triggers and atomic functions.
+
+---
+
+## 5. Testing Cross-Device Shared Rooms
+
+Once your Supabase project is configured:
+
+1. **Host (Device A):**
+   - Open VAYRO (`http://localhost:3000` or deployed URL).
+   - Click **Create a Room** (enter callsign e.g. "ApexOne", Car Convoy).
+   - Create room "Sunday Alpine Run".
+   - You will see the lobby with code (e.g. `VY-7K4P9Q`) and badge **"SUPABASE CLOUD"**.
+2. **Passenger / Follower (Device B or Private Browser Window):**
+   - Open VAYRO on your phone or in an incognito window.
+   - Click **Join a Room** (enter callsign e.g. "ShadowTwo").
+   - Enter code `VY-7K4P9Q`.
+   - Click **Join Convoy**.
+3. **Verification:**
+   - Both devices now show both members in the Formation Roster in the database.
+   - On Device A or B, tap **"MARK AS READY"** / **"READY FOR DEPARTURE"**.
+   - Tap **"Sync Roster"** on the other device: readiness ratio updates to `2 / 2 DRIVERS READY` directly from Supabase!
+
+---
+
+## 6. Common Issues & Troubleshooting
+
+| Error | Root Cause | Solution |
+| :--- | :--- | :--- |
+| `Anonymous sign-in is disabled in your Supabase project` | Supabase Anonymous Provider is toggled off | Go to Supabase Studio -> Authentication -> Providers -> Anonymous, toggle ON and Save. |
+| `Supabase environment variables ... are missing` | Missing credentials in `.env.local` | Ensure `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` are populated in `.env.local` and restart the dev server. |
+| `Convoy room with code ... could not be found` | Code typed incorrectly or room closed | Verify the 6-character code matches `VY-XXXXXX`. Check if room was closed by the host. |
+| `This convoy has reached its maximum capacity` | Room reached `max_members` | Host can increase capacity in Convoy Settings. |

@@ -14,6 +14,7 @@ import { useGuestStore } from "@/stores/guest-store";
 import { guestStorage } from "@/lib/storage/guest-storage";
 import { roomService } from "@/features/rooms/services/room-service";
 import { ConvoyType, CONVOY_TYPE_OPTIONS } from "@/features/rooms/types";
+import { isSupabaseConfigured } from "@/lib/supabase/client";
 import {
   ArrowLeft,
   Car,
@@ -351,10 +352,13 @@ export default function CreateRoomPage() {
             <div className="rounded-[var(--radius)] border border-border/60 bg-surface/50 p-3 text-[11px] text-muted-foreground flex items-start gap-2.5">
               <Compass className="h-4 w-4 text-primary shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <span className="font-semibold text-foreground">Phase 04 Local Convoy Session</span>
+                <span className="font-semibold text-foreground">
+                  {isSupabaseConfigured() ? "Supabase Cloud Convoy (Phase 05)" : "Local Development Mode"}
+                </span>
                 <p>
-                  Rooms created in this phase persist in local browser storage and can be joined across
-                  tabs on this machine. Phase 05 activates global multi-device sync via Supabase.
+                  {isSupabaseConfigured()
+                    ? "Rooms are persisted in Supabase PostgreSQL and can be shared across any phone or desktop via the 6-character room code."
+                    : "Running in local browser storage mode. Configure NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in .env.local to enable cross-device shared rooms."}
                 </p>
               </div>
             </div>

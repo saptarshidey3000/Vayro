@@ -124,11 +124,23 @@ export interface IRoomRepository {
 
 ---
 
-## 5. Architectural Bridge to Phase 05 (Supabase)
+## 5. Supabase Integration (Phase 05 Completed)
 
-The repository abstraction is specifically crafted so Phase 05 replaces `LocalRoomRepository` with `SupabaseRoomRepository`:
+The application now supports full cross-device room persistence via Supabase PostgreSQL:
 
-1. **Database Schema:** PostgreSQL tables `rooms` and `room_members` mirror `Room` and `RoomMember` interfaces.
-2. **Row Level Security (RLS):** Host authorization checks transfer directly from client validation to Postgres RLS policies.
-3. **Supabase Realtime:** Storage change listeners (`window.addEventListener('storage', ...)`) are replaced by Supabase Realtime channel subscriptions (`supabase.channel('room:VY-XXXXXX')`).
-4. **Code Collision Safety:** Local random generator checks will be backed by database `UNIQUE (code)` constraints and retry logic.
+1. **Database Schema:** PostgreSQL tables `rooms` and `room_members` mirror `Room` and `RoomMember` interfaces ([supabase/migrations/20261129000001_create_rooms_and_members.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000001_create_rooms_and_members.sql)).
+2. **Anonymous Authentication:** Frictionless guest identity via `getOrCreateAnonymousSession()` mapping `auth.uid()` to `user_id`.
+3. **Row Level Security (RLS):** Non-recursive RLS policies protecting private room records and member rosters.
+4. **Atomic RPCs:** Room creation, joining with capacity locking, deterministic host departure transfers, and host authorization are enforced at the database level.
+5. **Code Collision Safety:** Room code generation includes automatic retry loops on PostgreSQL unique constraint collisions.
+6. **Composite Repository Service:** Automatically switches between `SupabaseRoomRepository` (when configured in `.env.local`) and `LocalRoomRepository` (fallback when unconfigured).
+7. **Setup Guide:** Complete step-by-step instructions available in [docs/supabase-setup.md](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/docs/supabase-setup.md).
+
+---
+
+## 6. Architectural Bridge to Phase 06 (Realtime Synchronization)
+
+In Phase 06, Supabase Realtime will replace manual roster polling and storage events:
+1. `supabase.channel('room:VY-XXXXXX')` for live member presence and join/leave notifications.
+2. WebSockets for instant readiness state updates across connected devices.
+3. Driver heartbeat monitoring for offline detection.

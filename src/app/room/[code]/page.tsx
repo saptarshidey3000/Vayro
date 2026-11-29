@@ -30,6 +30,7 @@ import {
   Play,
   CheckCircle2,
   Clock,
+  RotateCw,
   X,
 } from "lucide-react";
 
@@ -55,7 +56,9 @@ export default function RoomLobbyPage({ params }: PageProps) {
     readyMembersCount,
     totalMembersCount,
     isReady,
+    isCloudBackend,
     toggleReadiness,
+    refresh,
     updateRoom,
     kickMember,
     assignRole,
@@ -254,7 +257,7 @@ export default function RoomLobbyPage({ params }: PageProps) {
           </div>
 
           <div className="flex items-center gap-2">
-            <LiveIndicator label="LOCAL SESSION" active />
+            <LiveIndicator label={isCloudBackend ? "SUPABASE CLOUD" : "LOCAL SESSION"} active />
             {isHost && (
               <Button
                 variant="ghost"
@@ -382,12 +385,24 @@ export default function RoomLobbyPage({ params }: PageProps) {
             </div>
 
             {/* Architecture Disclosure Pill */}
-            <div className="mt-4 pt-3 border-t border-border/60 text-[11px] text-muted-foreground flex items-center gap-2">
-              <div className="h-1.5 w-1.5 rounded-full bg-primary" />
-              <span>
-                Local development session. Single-device/cross-tab mode. Phase 05 connects Supabase for
-                cross-device live sync.
-              </span>
+            <div className="mt-4 pt-3 border-t border-border/60 text-[11px] text-muted-foreground flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="h-1.5 w-1.5 rounded-full bg-primary" />
+                <span>
+                  {isCloudBackend
+                    ? "Supabase shared convoy session. Any mobile device or guest can join with this code."
+                    : "Local development session. Single-device mode. Add Supabase keys to .env.local to enable cross-device sync."}
+                </span>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-[11px] font-mono text-muted-foreground hover:text-foreground self-end sm:self-auto"
+                onClick={() => void refresh()}
+                leftIcon={<RotateCw className="h-3 w-3" />}
+              >
+                Sync Roster
+              </Button>
             </div>
           </Card>
 

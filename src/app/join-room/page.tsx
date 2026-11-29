@@ -14,6 +14,7 @@ import { guestStorage } from "@/lib/storage/guest-storage";
 import { roomService } from "@/features/rooms/services/room-service";
 import { Room } from "@/features/rooms/types";
 import { normalizeRoomCode, isValidRoomCode } from "@/features/rooms/utils/room-code";
+import { isSupabaseConfigured } from "@/lib/supabase/client";
 import {
   ArrowLeft,
   Navigation,
@@ -271,9 +272,11 @@ export default function JoinRoomPage() {
           <div className="space-y-3 pt-4 border-t border-border/60">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                Locally Active Convoys ({activeRooms.length})
+                Active Convoys ({activeRooms.length})
               </span>
-              <span className="text-[10px] font-mono text-primary uppercase">Local Session</span>
+              <span className="text-[10px] font-mono text-primary uppercase">
+                {isSupabaseConfigured() ? "Supabase Cloud" : "Local Session"}
+              </span>
             </div>
 
             {isLoadingRooms ? (
