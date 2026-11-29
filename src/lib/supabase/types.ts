@@ -1,0 +1,195 @@
+export type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | { [key: string]: Json | undefined }
+  | Json[];
+
+export interface Database {
+  public: {
+    Tables: {
+      rooms: {
+        Row: {
+          id: string;
+          code: string;
+          name: string;
+          description: string | null;
+          convoy_type: "car" | "motorcycle" | "mixed" | "roadtrip";
+          max_members: number;
+          status: "active" | "closed";
+          host_user_id: string;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          code: string;
+          name: string;
+          description?: string | null;
+          convoy_type?: "car" | "motorcycle" | "mixed" | "roadtrip";
+          max_members?: number;
+          status?: "active" | "closed";
+          host_user_id: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          code?: string;
+          name?: string;
+          description?: string | null;
+          convoy_type?: "car" | "motorcycle" | "mixed" | "roadtrip";
+          max_members?: number;
+          status?: "active" | "closed";
+          host_user_id?: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+      };
+      room_members: {
+        Row: {
+          id: string;
+          room_id: string;
+          user_id: string;
+          guest_id: string;
+          display_name: string;
+          callsign: string;
+          vehicle_type: "car" | "motorcycle" | "other" | "suv" | "truck" | "lead";
+          vehicle_label: string | null;
+          avatar_color: string | null;
+          role: "host" | "lead" | "tail" | "member";
+          is_host: boolean;
+          readiness: "ready" | "not_ready";
+          joined_at: string;
+        };
+        Insert: {
+          id?: string;
+          room_id: string;
+          user_id: string;
+          guest_id: string;
+          display_name: string;
+          callsign: string;
+          vehicle_type?: "car" | "motorcycle" | "other" | "suv" | "truck" | "lead";
+          vehicle_label?: string | null;
+          avatar_color?: string | null;
+          role?: "host" | "lead" | "tail" | "member";
+          is_host?: boolean;
+          readiness?: "ready" | "not_ready";
+          joined_at?: string;
+        };
+        Update: {
+          id?: string;
+          room_id?: string;
+          user_id?: string;
+          guest_id?: string;
+          display_name?: string;
+          callsign?: string;
+          vehicle_type?: "car" | "motorcycle" | "other" | "suv" | "truck" | "lead";
+          vehicle_label?: string | null;
+          avatar_color?: string | null;
+          role?: "host" | "lead" | "tail" | "member";
+          is_host?: boolean;
+          readiness?: "ready" | "not_ready";
+          joined_at?: string;
+        };
+      };
+    };
+    Functions: {
+      create_room_with_host: {
+        Args: {
+          p_code: string;
+          p_name: string;
+          p_description?: string | null;
+          p_convoy_type: string;
+          p_max_members: number;
+          p_guest_id: string;
+          p_display_name: string;
+          p_callsign: string;
+          p_vehicle_type: string;
+          p_vehicle_label?: string | null;
+          p_avatar_color?: string | null;
+        };
+        Returns: {
+          room: Database["public"]["Tables"]["rooms"]["Row"];
+          member: Database["public"]["Tables"]["room_members"]["Row"];
+        };
+      };
+      join_room_atomic: {
+        Args: {
+          p_code: string;
+          p_guest_id: string;
+          p_display_name: string;
+          p_callsign: string;
+          p_vehicle_type: string;
+          p_vehicle_label?: string | null;
+          p_avatar_color?: string | null;
+        };
+        Returns: {
+          room: Database["public"]["Tables"]["rooms"]["Row"];
+          member: Database["public"]["Tables"]["room_members"]["Row"];
+          already_member: boolean;
+        };
+      };
+      leave_room_atomic: {
+        Args: {
+          p_room_id: string;
+        };
+        Returns: {
+          room_closed: boolean;
+          new_host_user_id?: string;
+          new_host_guest_id?: string;
+        };
+      };
+      update_room_settings: {
+        Args: {
+          p_room_id: string;
+          p_name?: string | null;
+          p_description?: string | null;
+          p_max_members?: number | null;
+          p_status?: string | null;
+        };
+        Returns: Database["public"]["Tables"]["rooms"]["Row"];
+      };
+      update_member_readiness_atomic: {
+        Args: {
+          p_room_id: string;
+          p_readiness: string;
+        };
+        Returns: Database["public"]["Tables"]["room_members"]["Row"];
+      };
+      update_member_role_atomic: {
+        Args: {
+          p_room_id: string;
+          p_target_user_id: string;
+          p_role: string;
+        };
+        Returns: Database["public"]["Tables"]["room_members"]["Row"];
+      };
+      remove_member_atomic: {
+        Args: {
+          p_room_id: string;
+          p_target_user_id: string;
+        };
+        Returns: void;
+      };
+      get_room_by_code_public: {
+        Args: {
+          p_code: string;
+        };
+        Returns: {
+          id: string;
+          code: string;
+          name: string;
+          description: string | null;
+          convoy_type: "car" | "motorcycle" | "mixed" | "roadtrip";
+          status: "active" | "closed";
+          max_members: number;
+          member_count: number;
+          created_at: string;
+          updated_at: string;
+        } | null;
+      };
+    };
+  };
+}
