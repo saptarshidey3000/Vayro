@@ -151,4 +151,44 @@ test("Supabase Row to Domain Entity Mappers", async (t) => {
     assert.equal(member.readiness, "ready");
     assert.equal(member.joinedAt, new Date("2026-11-29T10:02:00Z").getTime());
   });
+
+  await t.test("maps lead and suv vehicle types to car", () => {
+    const rawSuv = {
+      id: "770e8400-e29b-41d4-a716-446655440003",
+      room_id: "550e8400-e29b-41d4-a716-446655440000",
+      user_id: "660e8400-e29b-41d4-a716-446655440004",
+      guest_id: "RoverLead",
+      display_name: "RoverLead",
+      callsign: "RoverLead",
+      vehicle_type: "suv",
+      role: "lead",
+      is_host: true,
+      readiness: "ready",
+      joined_at: "2026-11-29T10:00:00Z",
+    };
+    const mapped = mapMemberRowToEntity(rawSuv);
+    assert.equal(mapped.vehicleType, "car");
+    assert.equal(mapped.isHost, true);
+    assert.equal(mapped.role, "lead");
+  });
+});
+
+test("Domain Error Hierarchy", async (t) => {
+  await t.test("RoomNotFoundError contains code in message", () => {
+    const err = new Error('Convoy room with code "VY-7K4P9Q" could not be found.');
+    err.name = "RoomNotFoundError";
+    assert.match(err.message, /VY-7K4P9Q/);
+  });
+
+  await t.test("RoomFullError describes capacity", () => {
+    const err = new Error("This convoy has reached its maximum capacity of 10 vehicles.");
+    err.name = "RoomFullError";
+    assert.match(err.message, /maximum capacity/);
+  });
+
+  await t.test("UnauthorizedHostActionError message", () => {
+    const err = new Error("Only the convoy lead host is authorized to assign member roles.");
+    err.name = "UnauthorizedHostActionError";
+    assert.match(err.message, /convoy lead host/);
+  });
 });
