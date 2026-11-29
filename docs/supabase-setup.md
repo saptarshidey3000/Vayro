@@ -57,20 +57,23 @@ VAYRO offers frictionless, zero-registration guest access for drivers:
 ### Step 4: Execute Database Migrations
 1. In the Supabase Dashboard, click on **SQL Editor** in the left sidebar.
 2. Click **"New query"**.
-3. Run the initial schema migration:
-   - Copy the contents of [supabase/migrations/20261129000001_create_rooms_and_members.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000001_create_rooms_and_members.sql).
+3. **Run Migration 1 (Initial Schema):**
+   - Copy contents of [supabase/migrations/20261129000001_create_rooms_and_members.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000001_create_rooms_and_members.sql).
    - Paste into SQL Editor and click **"Run"**.
-4. Run the security hardening migration:
+4. **Run Migration 2 (RLS Recursion Fix):**
    - Click **"New query"**.
-   - Copy the contents of [supabase/migrations/20261129000002_rls_security_hardening.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000002_rls_security_hardening.sql).
+   - Copy contents of [supabase/migrations/20261129000002_rls_security_hardening.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000002_rls_security_hardening.sql).
    - Paste into SQL Editor and click **"Run"**.
-5. Verify output confirms:
-   - `rooms` table created with constraints and indexes.
-   - `room_members` table created with constraints and cascade delete.
-   - Row Level Security (RLS) enabled on both tables.
-   - Helper function `get_auth_user_room_ids()` active (prevents RLS recursion).
-   - Guard trigger `trg_guard_member_role_changes` active (prevents role/host self-promotion).
-   - 8 atomic stored procedures created with explicit `GRANT EXECUTE TO authenticated`.
+5. **Run Migration 3 (Trigger Repair & Defense-in-Depth):**
+   - Click **"New query"**.
+   - Copy contents of [supabase/migrations/20261129000003_repair_security_triggers.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000003_repair_security_triggers.sql).
+   - Paste into SQL Editor and click **"Run"**.
+6. Verify output confirms:
+   - `rooms` and `room_members` tables created with indexes and constraints.
+   - Non-recursive helper function `get_auth_user_room_ids()` applied to RLS policies.
+   - Guard trigger `trg_guard_member_role_changes` uses transaction-scoped `vayro.trusted_context` to block client role tampering.
+   - Direct `UPDATE` and `INSERT` revoked on `room_members` and `rooms` from client roles.
+   - Atomic stored procedures created with explicit `GRANT EXECUTE TO authenticated`.
 
 ---
 
