@@ -520,6 +520,107 @@ test("Static SQL Migration 7 & Frontend Implementation Verification", async (t) 
   await t.test("ConvoyMap safely handles missing map URL, XSS-safe markers, and empty state", () => {
     assert.ok(!convoyMapTs.includes("innerHTML"), "Must not use innerHTML for marker labels");
     assert.ok(convoyMapTs.includes("No Convoy Vehicles Sharing Yet"), "Must render empty state");
-    assert.ok(convoyMapTs.includes("min-h-[44px]") || convoyMapTs.includes("h-11 w-11"), "Controls meet 44px minimum touch target");
+    assert.ok(convoyMapTs.includes("min-h-[44px]") || convoyMapTs.includes("h-11 w-11") || convoyMapTs.includes("h-12 w-12"), "Controls meet 44px minimum touch target");
+    assert.ok(convoyMapTs.includes("Loading Convoy Radar..."), "Animated radar loader present");
+    assert.ok(convoyMapTs.includes("getCachedRoomViewport"), "Room viewport caching wired");
+    assert.ok(convoyMapTs.includes('setWorkerUrl("/maplibre-gl-worker.mjs")'), "Local same-origin worker configured");
+  });
+
+  const convoyMapViewPath = path.resolve(
+    process.cwd(),
+    "src/features/location/components/convoy-map-view.tsx"
+  );
+  const convoyMapViewTs = fs.readFileSync(convoyMapViewPath, "utf8");
+
+  await t.test("ConvoyMapView uses Google-Maps-style floating HUD, radar loader, and honest speed formatting", () => {
+    assert.ok(convoyMapViewTs.includes("Loading Convoy Map..."), "Loading state uses cohesive radar loader");
+    assert.ok(convoyMapViewTs.includes("formatSpeed(myLocation?.speed)"), "Uses honest speed formatting helper");
+    assert.ok(convoyMapViewTs.includes("focusRequest"), "Supports tapping member chips to pan map");
+  });
+});
+
+// Mirror getMapStylePresets logic from src/features/location/config/location-config.ts
+function getMapStylePresets(configuredUrl) {
+  const raw = (configuredUrl ?? "").trim();
+  if (!raw) return [];
+  try {
+    const parsed = new URL(raw);
+    const match = parsed.pathname.match(/^\/maps\/([^/]+)\/style\.json$/);
+    if (parsed.hostname !== "api.maptiler.com" || !match || !parsed.searchParams.get("key")) {
+      return [];
+    }
+    const currentSlug = match[1];
+    const buildUrl = (slug) => {
+      const next = new URL(parsed.toString());
+      next.pathname = `/maps/${slug}/style.json`;
+      return next.toString();
+    };
+    const nightSlug = currentSlug.includes("dark") ? currentSlug : "streets-v2-dark";
+    const streetsSlug = "streets-v2";
+    const satelliteSlug = currentSlug.includes("hybrid") ? currentSlug : "hybrid";
+    return [
+      { id: "night", label: "Night", styleUrl: buildUrl(nightSlug) },
+      { id: "streets", label: "Streets", styleUrl: buildUrl(streetsSlug) },
+      { id: "satellite", label: "Satellite", styleUrl: buildUrl(satelliteSlug) },
+    ];
+  } catch {
+    return [];
+  }
+}
+
+test("Map Style Preset Builder Tests", async (t) => {
+  await t.test("generates Night, Streets, and Satellite presets for valid MapTiler style.json URL preserving key", () => {
+    const presets = getMapStylePresets(
+      "https://api.maptiler.com/maps/streets-v2-dark/style.json?key=test_key_123"
+    );
+    assert.equal(presets.length, 3);
+    assert.deepEqual(
+      presets.map((p) => p.label),
+      ["Night", "Streets", "Satellite"]
+    );
+    assert.equal(
+      presets[0].styleUrl,
+      "https://api.maptiler.com/maps/streets-v2-dark/style.json?key=test_key_123"
+    );
+    assert.equal(
+      presets[1].styleUrl,
+      "https://api.maptiler.com/maps/streets-v2/style.json?key=test_key_123"
+    );
+    assert.equal(
+      presets[2].styleUrl,
+      "https://api.maptiler.com/maps/hybrid/style.json?key=test_key_123"
+    );
+  });
+
+  await t.test("preserves custom dark or hybrid slug when configured", () => {
+    const presets = getMapStylePresets(
+      "https://api.maptiler.com/maps/dataviz-dark/style.json?key=abc"
+    );
+    assert.equal(
+      presets[0].styleUrl,
+      "https://api.maptiler.com/maps/dataviz-dark/style.json?key=abc"
+    );
+
+    const hybridPresets = getMapStylePresets(
+      "https://api.maptiler.com/maps/hybrid-v4/style.json?key=abc"
+    );
+    assert.equal(
+      hybridPresets[2].styleUrl,
+      "https://api.maptiler.com/maps/hybrid-v4/style.json?key=abc"
+    );
+  });
+
+  await t.test("returns empty array for missing, non-MapTiler, keyless, or tiles.json URLs", () => {
+    assert.deepEqual(getMapStylePresets(""), []);
+    assert.deepEqual(getMapStylePresets(undefined), []);
+    assert.deepEqual(getMapStylePresets("https://demotiles.maplibre.org/style.json"), []);
+    assert.deepEqual(
+      getMapStylePresets("https://api.maptiler.com/maps/streets-v2-dark/style.json"),
+      []
+    );
+    assert.deepEqual(
+      getMapStylePresets("https://api.maptiler.com/maps/hybrid-v4/tiles.json?key=abc"),
+      []
+    );
   });
 });

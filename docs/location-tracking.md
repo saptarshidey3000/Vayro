@@ -105,6 +105,8 @@ NEXT_PUBLIC_MAP_STYLE_URL=
   - **Protomaps / Self-hosted PMTiles style JSON**
   - **CARTO Dark Matter GL Style** (subject to CARTO's free-tier/non-commercial terms & attribution)
 - Attribution controls (`compact: true`) are preserved on the map canvas.
+- **Same-Origin Web Worker & Preload:** `public/maplibre-gl-worker.mjs` is registered via `maplibregl.setWorkerUrl("/maplibre-gl-worker.mjs")` alongside `maplibregl.prewarm()`, origin `<link rel="preconnect">`, and `sessionStorage` per-room viewport caching (`vayro_map_vp:<CODE>`) to accelerate initial render and reveal an animated radar loader until map styles arrive.
+- **Driver HUD & Layer Presets:** When `NEXT_PUBLIC_MAP_STYLE_URL` points to a valid MapTiler `style.json?key=...` endpoint, the floating layer switcher offers **Night**, **Streets**, and **Satellite** presets reusing the configured key. Non-MapTiler URLs or unset configs omit layer presets cleanly.
 
 ---
 

@@ -15,10 +15,16 @@ import { ConvoyMap } from "./convoy-map";
 import { LocationPermissionCard } from "./location-permission-card";
 import { LocationStatusIndicator } from "./location-status-indicator";
 import { MemberLocationCard } from "./member-location-card";
-import { calculateHaversineDistanceMeters, formatDistance } from "../utils/geo";
+import {
+  calculateHaversineDistanceMeters,
+  formatDistance,
+  formatSpeed,
+} from "../utils/geo";
+import { resolveMapStyle } from "../config/location-config";
 import {
   ArrowLeft,
   CheckCircle2,
+  Gauge,
   Navigation,
   RotateCw,
   ShieldAlert,
@@ -71,11 +77,50 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
   });
 
   const [selectedMemberId, setSelectedMemberId] = React.useState<string | null>(null);
+  const [focusRequest, setFocusRequest] = React.useState<{
+    memberId: string;
+    nonce: number;
+  } | null>(null);
   const [showConsentModal, setShowConsentModal] = React.useState<boolean>(false);
 
   React.useEffect(() => {
     hydrate();
   }, [hydrate]);
+
+  // Preload MapLibre worker/shaders and preconnect tile host immediately while room data fetches
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    void import("maplibre-gl")
+      .then((mod) => {
+        if (typeof mod.setWorkerUrl === "function") {
+          mod.setWorkerUrl("/maplibre-gl-worker.mjs");
+        }
+        if (typeof mod.prewarm === "function") {
+          mod.prewarm();
+        }
+      })
+      .catch(() => {
+        // Ignore preload error; ConvoyMap handles initialization safely
+      });
+
+    const { style: styleUrl, hasExternalTiles } = resolveMapStyle();
+    if (hasExternalTiles && typeof styleUrl === "string") {
+      try {
+        const origin = new URL(styleUrl).origin;
+        if (!document.head.querySelector(`link[data-vayro-preconnect="${origin}"]`)) {
+          const link = document.createElement("link");
+          link.rel = "preconnect";
+          link.href = origin;
+          link.crossOrigin = "anonymous";
+          link.dataset.vayroPreconnect = origin;
+          document.head.appendChild(link);
+        }
+      } catch {
+        // Ignore invalid URL
+      }
+    }
+  }, []);
 
   React.useEffect(() => {
     if (isHydrated && !activeProfile) {
@@ -108,14 +153,22 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
     setShowConsentModal(false);
   };
 
-  // Loading guard
+  // Loading guard with animated automotive radar loader
   if (!isHydrated || !activeProfile || isLoading) {
     return (
       <div className="min-h-[100dvh] bg-background flex items-center justify-center p-4">
-        <div className="flex flex-col items-center gap-3 text-muted-foreground">
-          <div className="h-7 w-7 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-          <p className="text-xs font-mono uppercase tracking-widest">
+        <div className="flex flex-col items-center">
+          <div className="relative flex h-24 w-24 items-center justify-center">
+            <div className="absolute inset-0 rounded-full border border-primary/25 animate-ping" />
+            <div className="absolute inset-3 rounded-full border border-primary/40" />
+            <div className="h-12 w-12 rounded-full border-2 border-primary/30 border-t-primary animate-spin" />
+            <div className="absolute h-2.5 w-2.5 rounded-full bg-primary shadow-[0_0_12px_rgba(54,201,149,0.9)]" />
+          </div>
+          <p className="mt-4 text-[11px] font-mono font-bold tracking-[0.2em] text-primary uppercase">
             Loading Convoy Map...
+          </p>
+          <p className="mt-1 text-[10px] font-mono text-muted-foreground tracking-wider">
+            SYNCING ROOM TELEMETRY
           </p>
         </div>
       </div>
@@ -243,20 +296,36 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
       : realtimeStatus;
 
   return (
-    <div className="h-[100dvh] w-full bg-background text-foreground flex flex-col overflow-hidden">
-      {/* Compact Automotive Map Header */}
-      <header className="border-b border-border/80 bg-surface/95 backdrop-blur-md shrink-0 z-30">
-        <div className="px-3 sm:px-4 py-2 flex items-center justify-between gap-2 max-w-7xl mx-auto">
-          <div className="flex items-center gap-2 min-w-0">
+    <div className="relative h-[100dvh] w-full bg-background text-foreground overflow-hidden">
+      {/* Full-Bleed Convoy Map Canvas */}
+      <main className="absolute inset-0">
+        <ConvoyMap
+          roomCode={room.code}
+          members={members}
+          locationsByMemberId={locationsByMemberId}
+          currentMemberId={currentMember.id}
+          myLocation={myLocation}
+          selectedMemberId={selectedMemberId}
+          focusRequest={focusRequest}
+          nowMs={nowMs}
+          onSelectMember={setSelectedMemberId}
+        />
+      </main>
+
+      {/* Google-Maps-Style Floating Top HUD */}
+      <header className="absolute top-0 inset-x-0 z-30 pointer-events-none pt-[max(0.75rem,env(safe-area-inset-top))] px-3 sm:px-4">
+        <div className="flex items-center justify-between gap-2 max-w-7xl mx-auto">
+          {/* Floating Left Convoy Pill */}
+          <div className="pointer-events-auto min-w-0 max-w-[60vw] sm:max-w-sm rounded-2xl border border-border/90 bg-surface/90 backdrop-blur-xl shadow-lg px-2 py-1 flex items-center gap-1.5">
             <Link
               href={`/room/${room.code}`}
-              className="min-h-[44px] min-w-[44px] -ml-1.5 flex items-center justify-center rounded-xl text-muted-foreground hover:text-foreground hover:bg-surface-elevated transition-colors shrink-0"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-muted-foreground hover:text-foreground hover:bg-surface-elevated transition-colors shrink-0"
               aria-label="Back to convoy lobby"
               title="Back to Convoy Lobby"
             >
               <ArrowLeft className="h-5 w-5" />
             </Link>
-            <div className="min-w-0">
+            <div className="min-w-0 pr-2">
               <div className="flex items-center gap-1.5">
                 <VayroLogo variant="compact" size="sm" />
                 <h1 className="font-bold text-sm text-foreground truncate">
@@ -269,7 +338,8 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          {/* Floating Right GPS & Sync Status Pills */}
+          <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
             <LocationStatusIndicator state={permissionState} />
             <RealtimeStatusPill
               status={combinedRealtimeStatus}
@@ -283,44 +353,31 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
         </div>
       </header>
 
-      {/* Main Spatial Map Viewport */}
-      <main className="flex-1 relative min-h-0">
-        <ConvoyMap
-          members={members}
-          locationsByMemberId={locationsByMemberId}
-          currentMemberId={currentMember.id}
-          myLocation={myLocation}
-          selectedMemberId={selectedMemberId}
-          nowMs={nowMs}
-          onSelectMember={setSelectedMemberId}
-        />
+      {/* Floating GPS / Permission Alert Banner */}
+      {(permissionState === "PERMISSION_DENIED" ||
+        permissionState === "GPS_UNAVAILABLE" ||
+        permissionState === "ERROR") &&
+        lastError &&
+        !showConsentModal && (
+          <div className="absolute top-[max(5rem,calc(env(safe-area-inset-top)+4.25rem))] left-3 right-3 sm:right-auto sm:max-w-md z-20 flex justify-center sm:justify-start pointer-events-none">
+            <Card className="pointer-events-auto w-full p-3 border-destructive/40 bg-surface-elevated/95 backdrop-blur-xl shadow-xl flex items-center justify-between gap-3">
+              <p className="text-xs text-destructive leading-snug">{lastError}</p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="shrink-0 min-h-[44px]"
+                onClick={() => setShowConsentModal(true)}
+              >
+                Fix GPS
+              </Button>
+            </Card>
+          </div>
+        )}
 
-        {/* Inline Consent / Error Banner Overlay if Permission Denied or GPS Sensor Error */}
-        {(permissionState === "PERMISSION_DENIED" ||
-          permissionState === "GPS_UNAVAILABLE" ||
-          permissionState === "ERROR") &&
-          lastError &&
-          !showConsentModal && (
-            <div className="absolute bottom-3 left-3 right-3 z-20 flex justify-center pointer-events-none">
-              <Card className="pointer-events-auto max-w-md w-full p-3 border-destructive/40 bg-surface-elevated/95 backdrop-blur-md flex items-center justify-between gap-3">
-                <p className="text-xs text-destructive leading-snug">{lastError}</p>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="shrink-0 min-h-[44px]"
-                  onClick={() => setShowConsentModal(true)}
-                >
-                  Fix GPS
-                </Button>
-              </Card>
-            </div>
-          )}
-      </main>
-
-      {/* Bottom Mobile-First Telemetry & Control Panel */}
-      <section className="border-t border-border bg-surface/95 backdrop-blur-md shrink-0 z-30 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        <div className="px-3 sm:px-4 pt-3 space-y-2.5 max-w-4xl mx-auto">
+      {/* Google-Maps-Style Floating Driver Bottom Sheet */}
+      <section className="absolute bottom-0 inset-x-0 z-30 pointer-events-none pb-[max(0.75rem,env(safe-area-inset-bottom))] px-2.5 sm:px-4">
+        <div className="pointer-events-auto max-w-xl mx-auto rounded-3xl border border-border/90 bg-surface/95 backdrop-blur-xl shadow-[0_12px_40px_rgba(0,0,0,0.65)] p-3 space-y-2.5">
           {/* Selected Member Telemetry Card */}
           {activeSelectedMember && (
             <MemberLocationCard
@@ -333,9 +390,9 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
             />
           )}
 
-          {/* Horizontal Quick Member Selector Pills */}
+          {/* Horizontal Quick Member Selector Pills (tap sharing driver to pan & inspect) */}
           {members.length > 0 && (
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+            <div className="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar">
               {members.map((m) => {
                 const loc = locationsByMemberId[m.id];
                 const isSharingMember = Boolean(loc?.isSharing);
@@ -359,20 +416,26 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
                   <button
                     key={m.id}
                     type="button"
-                    onClick={() =>
-                      setSelectedMemberId((prev) => (prev === m.id ? null : m.id))
-                    }
-                    className={`min-h-[44px] shrink-0 inline-flex items-center gap-2 px-3 rounded-xl border text-xs font-mono transition-colors ${
+                    onClick={() => {
+                      const nextId = selectedMemberId === m.id ? null : m.id;
+                      setSelectedMemberId(nextId);
+                      if (nextId && isSharingMember) {
+                        setFocusRequest({ memberId: m.id, nonce: Date.now() });
+                      }
+                    }}
+                    className={`min-h-[44px] shrink-0 inline-flex items-center gap-2 px-3 rounded-2xl border text-xs font-mono transition-colors ${
                       isSelected
                         ? "border-primary bg-primary/15 text-foreground"
                         : "border-border bg-surface-elevated/80 text-muted-foreground hover:text-foreground"
                     }`}
                   >
                     <span
-                      className="w-2 h-2 rounded-full shrink-0"
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
                       style={{
                         backgroundColor: isSharingMember
-                          ? m.avatarColor || "#36C995"
+                          ? isSelf
+                            ? "#3B82F6"
+                            : m.avatarColor || "#36C995"
                           : "#475569",
                       }}
                     />
@@ -391,22 +454,33 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
             </div>
           )}
 
-          {/* Primary Location Action Bar */}
-          <div className="flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="h-11 px-3 rounded-xl border border-border bg-surface-elevated flex items-center gap-2 text-xs font-mono">
+          {/* Primary Driver Action Bar */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <div className="h-11 px-2.5 rounded-2xl border border-border bg-surface-elevated flex items-center gap-1.5 text-xs font-mono">
                 <Users className="h-4 w-4 text-primary shrink-0" />
                 <span className="font-bold text-foreground tabular-nums">
                   {locations.length}/{members.length}
                 </span>
-                <span className="text-muted-foreground hidden sm:inline">SHARING</span>
               </div>
+
+              {isCurrentlySharing && (
+                <div
+                  className="h-11 px-2.5 rounded-2xl border border-border bg-surface-elevated flex items-center gap-1.5 text-xs font-mono"
+                  title="Current GPS speed"
+                >
+                  <Gauge className="h-3.5 w-3.5 text-primary shrink-0" />
+                  <span className="font-bold text-foreground tabular-nums whitespace-nowrap">
+                    {formatSpeed(myLocation?.speed)}
+                  </span>
+                </div>
+              )}
 
               <Button
                 type="button"
                 variant="outline"
                 size="icon"
-                className="h-11 w-11 rounded-xl shrink-0"
+                className="h-11 w-11 rounded-2xl shrink-0"
                 onClick={() => {
                   void refresh();
                   void refreshLocations();
@@ -422,7 +496,7 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
               type="button"
               size="lg"
               variant={isCurrentlySharing ? "destructive" : "default"}
-              className="flex-1 min-h-[48px] font-bold shadow-glow"
+              className="flex-1 min-h-[48px] rounded-2xl font-bold shadow-glow"
               onClick={handleToggleShareClick}
               leftIcon={
                 isCurrentlySharing ? (
@@ -432,7 +506,7 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
                 )
               }
             >
-              {isCurrentlySharing ? "Stop Sharing" : "Start Location Sharing"}
+              {isCurrentlySharing ? "Stop" : "Share Live"}
             </Button>
           </div>
         </div>
