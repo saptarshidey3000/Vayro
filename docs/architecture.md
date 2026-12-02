@@ -124,31 +124,28 @@ Client boundaries are placed strictly where browser APIs and interaction are req
 
 ---
 
-## 5. Realtime & Telemetry Architecture
+## 5. Realtime & Telemetry Architecture (Phase 07 Implemented)
 
-*Target: Phase 06 & 07*
+*Phase 07 (Implemented)*
 
-1. **GPS Sampling Engine:**
-   - Samples client Geolocation with `enableHighAccuracy: true`.
-   - Filters out inaccurate coordinate spikes (`accuracy > 30m`).
-   - Calculates speed, bearing (heading), and distance delta from convoy lead.
-2. **Throttled Broadcast:**
-   - Coordinates are broadcast over Supabase Realtime Channels at a configurable interval (default: 2500ms).
-   - If velocity is stationary (< 3 km/h), transmission frequency decreases to conserve mobile battery.
+1. **Consent-First Geolocation Engine (`src/features/location/`):**
+   - Explicitly gated by user consent (`LocationPermissionCard`) using `navigator.geolocation.watchPosition()`.
+   - Throttles network writes (`minIntervalMs: 3500`, `minDistanceMeters: 5`, `heartbeatIntervalMs: 20000`) and rejects inaccurate (`> 150 m`) or stale (`> 60 s`) fixes.
+   - Tracks missing speed/heading honestly as unavailable (`--`) and categorizes freshness (`FRESH <= 15s`, `DELAYED <= 45s`, `STALE > 45s`).
+2. **Secure Location Persistence & Sync:**
+   - Stored exclusively as latest-known state in `public.member_locations` (zero history), written only via `upsert_member_location_atomic` and scrubbed via `clear_member_location_atomic` (both deriving `auth.uid()` server-side).
+   - Synchronized over an isolated RLS-gated `INSERT`/`UPDATE` Realtime channel (`LocationChannelManager`) separate from room control signals.
 
 ---
 
-## 6. Map Architecture (MapLibre GL JS)
+## 6. Map Architecture (MapLibre GL JS — Phase 07 Implemented)
 
-*Target: Phase 07*
-
-- **Technology:** MapLibre GL JS (open-source, WebGL-accelerated vector mapping).
-- **Client Dynamic Import:** MapLibre relies on `window` and WebGL; it must be imported dynamically (`next/dynamic` with `ssr: false`).
-- **Custom Automotive Styling:** Dark-mode vector tiles emphasizing road hierarchy and vehicular routes while subduing extraneous landmarks.
-- **Convoy Rendering Layer:**
-  - Pulsing point markers for convoy members with unique assigned callsign colors.
-  - Dynamic route bounding box that smoothly auto-zooms to encompass all active convoy members.
-  - Leader marker distinguished by an animated directional chevron.
+- **Technology:** `maplibre-gl` dynamically loaded inside client components (`ConvoyMap`).
+- **Configurable Dark Styling:** Uses `NEXT_PUBLIC_MAP_STYLE_URL` when provided, with a built-in `#0B1219` dark canvas fallback when unset.
+- **Convoy Spatial View (`/room/[code]/map`):**
+  - XSS-safe interactive vehicle markers with role/freshness styling and optional heading chevron.
+  - One-time initial bounds fit leaving pan/zoom control strictly with the driver.
+  - Mobile-first bottom panel displaying sharing counts, Haversine straight-line distances, and selected vehicle telemetry.
 
 ---
 

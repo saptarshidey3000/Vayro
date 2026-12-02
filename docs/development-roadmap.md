@@ -97,11 +97,15 @@
 - [x] Manual "Sync Roster" fallback button preserved.
 - [x] Full unit test suite (46 tests), TypeScript check, ESLint check, and Next.js production build verified.
 
-### Phase 07: Live Location Tracking and Maps
-- Geolocation API streaming with adaptive throttling.
-- MapLibre GL JS integration with custom dark automotive vector style.
-- Convoy spatial view: dynamic bounding box tracking all members.
-- Distance-to-lead and separation gap indicators.
+### Phase 07: Live Location Tracking and Maps (Completed)
+- [x] Consent-first browser Geolocation API integration (`navigator.geolocation.watchPosition`) with 9 explicit permission/sensor states.
+- [x] Adaptive location filtering (`utils/geo.ts`): 3.5s minimum interval, 5m movement threshold, 20s stationary heartbeat, accuracy/stale rejection, and Haversine straight-line distance calculations.
+- [x] Secure `public.member_locations` PostgreSQL schema (`supabase/migrations/20261129000007_member_locations.sql`) storing latest position only (zero trip history), composite FK cascade delete on member leave/kick, and automatic room closure purge.
+- [x] Strictly derived server-side `auth.uid()` RPCs (`upsert_member_location_atomic`, `clear_member_location_atomic`) and RLS-gated `INSERT`/`UPDATE` Realtime sync (no `DELETE` event reliance).
+- [x] MapLibre GL JS integration (`ConvoyMap`) with dark `#0B1219` automotive fallback canvas, configurable `NEXT_PUBLIC_MAP_STYLE_URL`, XSS-safe markers, one-time initial bounds fit, and 44–48px touch controls.
+- [x] Dedicated `/room/[code]/map` experience (`ConvoyMapView`) with mobile-first bottom telemetry panel, `LocationStatusIndicator`, `MemberLocationCard`, and lobby navigation bridge.
+- [x] Freshness categorization (`FRESH`, `DELAYED`, `STALE`, `UNAVAILABLE`) distinct from Realtime connection status.
+- [x] Automated unit, security, lifecycle, and static verification suite (`location-tracking.test.mjs`) + TypeScript, ESLint, and Next.js production build verified.
 
 ### Phase 08: Push-to-Talk Communication
 - LiveKit audio room integration over WebRTC SFU.

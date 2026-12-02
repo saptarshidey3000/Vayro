@@ -15,6 +15,7 @@ import { guestStorage } from "@/lib/storage/guest-storage";
 import { useRoom } from "@/features/rooms/hooks/use-room";
 import { roomService } from "@/features/rooms/services/room-service";
 import { RoomMember, RealtimeStatusPill } from "@/features/rooms";
+import { locationService } from "@/features/location";
 import {
   ArrowLeft,
   Copy,
@@ -32,6 +33,7 @@ import {
   Clock,
   RotateCw,
   X,
+  Map as MapIcon,
 } from "lucide-react";
 
 interface PageProps {
@@ -170,6 +172,14 @@ export default function RoomLobbyPage({ params }: PageProps) {
   };
 
   const handleConfirmLeave = async () => {
+    if (room && currentMember) {
+      await locationService
+        .clearMyLocation(room.id, {
+          memberId: currentMember.id,
+          guestId: currentMember.guestId,
+        })
+        .catch(() => {});
+    }
     await leaveRoom();
     router.push("/");
   };
@@ -502,6 +512,33 @@ export default function RoomLobbyPage({ params }: PageProps) {
                 Sync Roster
               </Button>
             </div>
+          </Card>
+
+          {/* Live Convoy Map Entry Card */}
+          <Card className="p-4 border-primary/30 bg-surface-elevated/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="h-11 w-11 rounded-xl bg-primary/15 border border-primary/40 flex items-center justify-center text-primary shrink-0">
+                <MapIcon className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-foreground truncate">
+                  Live Convoy Map & GPS Sharing
+                </h2>
+                <p className="text-[11px] text-muted-foreground truncate">
+                  View live crew positions, Haversine gaps, and opt in to share GPS.
+                </p>
+              </div>
+            </div>
+
+            <Link href={`/room/${room.code}/map`} className="w-full sm:w-auto shrink-0">
+              <Button
+                size="lg"
+                className="w-full sm:w-auto min-h-[48px] font-bold shadow-glow"
+                leftIcon={<MapIcon className="h-4 w-4" />}
+              >
+                Open Convoy Map
+              </Button>
+            </Link>
           </Card>
 
           {/* Crew Roster */}
@@ -871,15 +908,15 @@ export default function RoomLobbyPage({ params }: PageProps) {
             <Card variant="subtle" className="p-4 border-border text-left space-y-2 text-xs">
               <div className="flex items-center gap-2 text-primary font-bold uppercase tracking-wider">
                 <Compass className="h-4 w-4" />
-                <span>Next Telemetry Phases</span>
+                <span>Live Telemetry & Map Ready</span>
               </div>
               <p className="text-muted-foreground leading-relaxed">
-                In <strong>Phase 06 (Live GPS Tracking)</strong> and <strong>Phase 07 (MapLibre Convoy Radar)</strong>,
-                launching the convoy transitions all connected drivers to the interactive tactical map,
-                distance-to-lead separation indicators, and WebRTC push-to-talk voice radio.
+                Proceed to the <strong>Live Convoy Map</strong> to view crew positions,
+                straight-line distances, freshness indicators, and opt into GPS sharing.
+                Voice Push-to-Talk arrives in <strong>Phase 08</strong>.
               </p>
               <div className="pt-2 flex items-center gap-2 text-[11px] font-mono text-primary">
-                <span>STATUS: PHASE 04 LOBBY STABLE & PERSISTED</span>
+                <span>STATUS: LIVE CONVOY MAP READY</span>
               </div>
             </Card>
 
@@ -887,20 +924,21 @@ export default function RoomLobbyPage({ params }: PageProps) {
               <Button
                 variant="outline"
                 size="lg"
-                className="w-full sm:flex-1"
+                className="w-full sm:flex-1 min-h-[48px]"
                 onClick={() => setShowLaunchModal(false)}
               >
                 Return to Lobby
               </Button>
               <Button
                 size="lg"
-                className="w-full sm:flex-1 shadow-glow"
+                className="w-full sm:flex-1 min-h-[48px] shadow-glow"
                 onClick={() => {
-                  alert("Convoy departure simulated. Roster readiness and formation validated!");
                   setShowLaunchModal(false);
+                  router.push(`/room/${room.code}/map`);
                 }}
+                leftIcon={<MapIcon className="h-4 w-4" />}
               >
-                Confirm Formation
+                Open Convoy Map
               </Button>
             </div>
           </Card>

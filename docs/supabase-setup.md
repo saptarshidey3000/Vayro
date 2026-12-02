@@ -80,7 +80,11 @@ VAYRO offers frictionless, zero-registration guest access for drivers:
    - Click **"New query"**.
    - Copy contents of [supabase/migrations/20261129000006_realtime_security_hardening.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000006_realtime_security_hardening.sql).
    - Paste into SQL Editor and click **"Run"**.
-9. Verify output confirms:
+9. **Run Migration 7 (Live Location Tracking & Convoy Maps):**
+   - Click **"New query"**.
+   - Copy contents of [supabase/migrations/20261129000007_member_locations.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000007_member_locations.sql).
+   - Paste into SQL Editor and click **"Run"**.
+10. Verify output confirms:
    - `rooms` and `room_members` tables created with indexes and constraints.
    - Non-recursive helper function `get_auth_user_room_ids()` applied to RLS policies.
    - Guard trigger `trg_guard_member_role_changes` declared as `SECURITY INVOKER` with dual verification (`current_user` check + transaction-scoped `vayro.trusted_context`).
@@ -88,6 +92,7 @@ VAYRO offers frictionless, zero-registration guest access for drivers:
    - Obsolete client mutation RLS policies removed (`Host can update their room`, `Users can update their own member record`, `Users can delete own record or host can remove members`).
    - Tables strictly read-only (`SELECT` only) for clients via RLS; all mutations strictly routed through atomic `SECURITY DEFINER` procedures.
    - `public.room_members` removed from `supabase_realtime` publication and `REPLICA IDENTITY DEFAULT` restored on both tables; `public.rooms` publishes strictly RLS-gated `UPDATE` sync signals (`sync_version`, `last_event_type`) driven by atomic database triggers.
+   - `public.member_locations` table created with `ON DELETE CASCADE` composite FK to `room_members`, active-room member-only `SELECT` RLS, closure purge trigger, and `upsert_member_location_atomic` / `clear_member_location_atomic` RPCs.
 
 ---
 
@@ -127,6 +132,24 @@ VAYRO offers frictionless, zero-registration guest access for drivers:
 | `is_host` | BOOLEAN | NOT NULL, DEFAULT false | Convoy host flag |
 | `readiness` | TEXT | CHECK in ('ready', 'not_ready') | Departure preparation state |
 | `joined_at` | TIMESTAMPTZ | NOT NULL, DEFAULT now() | Enrollment timestamp |
+
+### `member_locations` Table (Phase 07 — Latest Position Only)
+
+| Column | Type | Constraints | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | UUID | PRIMARY KEY, DEFAULT gen_random_uuid() | Unique latest location record |
+| `room_id` | UUID | FK -> rooms(id) ON DELETE CASCADE | Active convoy room |
+| `member_id` | UUID | NOT NULL | Member record UUID |
+| `user_id` | UUID | UNIQUE(room_id, user_id), Composite FK -> room_members(room_id, user_id) ON DELETE CASCADE | Authenticated user identity |
+| `guest_id` | TEXT | NOT NULL | Driver callsign snapshot |
+| `latitude` | DOUBLE PRECISION | NULLABLE (-90..90 when sharing) | WGS84 latitude |
+| `longitude` | DOUBLE PRECISION | NULLABLE (-180..180 when sharing) | WGS84 longitude |
+| `accuracy` | DOUBLE PRECISION | CHECK (0..5000) | Horizontal accuracy in metres |
+| `heading` | DOUBLE PRECISION | CHECK (0..360) | Course over ground in degrees |
+| `speed` | DOUBLE PRECISION | CHECK (0..150) | Speed in m/s |
+| `is_sharing` | BOOLEAN | NOT NULL, DEFAULT true | Active sharing state |
+| `recorded_at` | TIMESTAMPTZ | NOT NULL, DEFAULT now() | Sensor fix timestamp |
+| `updated_at` | TIMESTAMPTZ | NOT NULL, DEFAULT now() | Server write timestamp |
 
 ---
 

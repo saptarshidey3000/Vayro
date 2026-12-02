@@ -1,7 +1,13 @@
-/**
- * Location Tracking & Map Telemetry Domain
- * 
- * Target Phase: Phase 06 & 07
- * Scope: Geolocation API tracking, heading calculation, distance-to-lead, MapLibre rendering.
- */
-export const FEATURE_LOCATION = "location";
+export * from "./types";
+export * from "./config/location-config";
+export * from "./utils/geo";
+export * from "./repositories/location-repository";
+export * from "./repositories/supabase-location-repository";
+export * from "./services/location-service";
+export * from "./realtime/location-channel-manager";
+export * from "./hooks/use-convoy-location";
+export * from "./components/location-status-indicator";
+export * from "./components/location-permission-card";
+export * from "./components/member-location-card";
+export * from "./components/convoy-map";
+export * from "./components/convoy-map-view";

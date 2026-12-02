@@ -110,6 +110,62 @@ export interface Database {
           }
         ];
       };
+      member_locations: {
+        Row: {
+          id: string;
+          room_id: string;
+          member_id: string;
+          user_id: string;
+          guest_id: string;
+          latitude: number | null;
+          longitude: number | null;
+          accuracy: number | null;
+          heading: number | null;
+          speed: number | null;
+          is_sharing: boolean;
+          recorded_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          room_id: string;
+          member_id: string;
+          user_id: string;
+          guest_id: string;
+          latitude?: number | null;
+          longitude?: number | null;
+          accuracy?: number | null;
+          heading?: number | null;
+          speed?: number | null;
+          is_sharing?: boolean;
+          recorded_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          room_id?: string;
+          member_id?: string;
+          user_id?: string;
+          guest_id?: string;
+          latitude?: number | null;
+          longitude?: number | null;
+          accuracy?: number | null;
+          heading?: number | null;
+          speed?: number | null;
+          is_sharing?: boolean;
+          recorded_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "member_locations_room_id_fkey";
+            columns: ["room_id"];
+            isOneToOne: false;
+            referencedRelation: "rooms";
+            referencedColumns: ["id"];
+          }
+        ];
+      };
     };
     Views: Record<string, never>;
     Functions: {
@@ -206,6 +262,24 @@ export interface Database {
           created_at: string;
           updated_at: string;
         } | null;
+      };
+      upsert_member_location_atomic: {
+        Args: {
+          p_room_id: string;
+          p_latitude: number;
+          p_longitude: number;
+          p_accuracy: number;
+          p_heading?: number | null;
+          p_speed?: number | null;
+          p_recorded_at?: string;
+        };
+        Returns: Database["public"]["Tables"]["member_locations"]["Row"];
+      };
+      clear_member_location_atomic: {
+        Args: {
+          p_room_id: string;
+        };
+        Returns: void;
       };
     };
   };

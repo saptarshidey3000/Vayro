@@ -7,7 +7,7 @@
     "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test tests/unit/room-domain.test.mjs tests/unit/security-audit.test.mjs tests/unit/realtime-sync.test.mjs"
+    "test": "node --test tests/unit/room-domain.test.mjs tests/unit/security-audit.test.mjs tests/unit/realtime-sync.test.mjs tests/unit/location-tracking.test.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
@@ -16,6 +16,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.75.0",
+    "maplibre-gl": "^6.20.0",
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0",
