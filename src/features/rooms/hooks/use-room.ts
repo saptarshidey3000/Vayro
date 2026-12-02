@@ -12,6 +12,7 @@ export interface UseRoomReturn {
   members: RoomMember[];
   isLoading: boolean;
   error: string | null;
+  isRemoved: boolean;
   currentMember: RoomMember | null;
   isHost: boolean;
   readyMembersCount: number;
@@ -35,15 +36,34 @@ export function useRoom(roomCode?: string): UseRoomReturn {
   const [members, setMembers] = React.useState<RoomMember[]>([]);
   const [isLoading, setIsLoading] = React.useState<boolean>(true);
   const [error, setError] = React.useState<string | null>(null);
+  const [removedRoomCode, setRemovedRoomCode] = React.useState<string | null>(null);
+
+  const isRemoved = Boolean(roomCode && removedRoomCode === roomCode);
+
+  const wasMemberRef = React.useRef<boolean>(false);
+  const isLeavingRef = React.useRef<boolean>(false);
+  const isRemovedRef = React.useRef<boolean>(false);
 
   // Active guest identifier
   const activeGuestId = profile?.displayName || guestStorage.getProfile()?.displayName || "";
+
+  React.useEffect(() => {
+    wasMemberRef.current = false;
+    isLeavingRef.current = false;
+    isRemovedRef.current = false;
+  }, [roomCode]);
 
   const fetchRoomData = React.useCallback(async () => {
     // Ensure all state updates happen asynchronously to avoid synchronous effect renders
     await Promise.resolve();
 
     if (!roomCode) {
+      setIsLoading(false);
+      return;
+    }
+
+    // Once removed from this room session, prevent automatic reconnect/re-fetch loops
+    if (isRemovedRef.current || isLeavingRef.current) {
       setIsLoading(false);
       return;
     }
@@ -61,6 +81,35 @@ export function useRoom(roomCode?: string): UseRoomReturn {
       }
 
       const roomMembers = await roomService.getRoomMembers(foundRoom.id);
+      const isCurrentlyMember = Boolean(
+        activeGuestId &&
+          roomMembers.some(
+            (m) => m.guestId === activeGuestId || m.displayName === activeGuestId
+          )
+      );
+
+      // If this user was previously established in the roster and is now missing
+      // while the room remains active, their membership was revoked by the host.
+      if (
+        wasMemberRef.current &&
+        !isLeavingRef.current &&
+        foundRoom.status !== "closed" &&
+        !isCurrentlyMember
+      ) {
+        isRemovedRef.current = true;
+        setRemovedRoomCode(roomCode);
+        setRoom(null);
+        setMembers([]);
+        setError("You have been removed from this convoy by the host.");
+        return;
+      }
+
+      if (isCurrentlyMember) {
+        wasMemberRef.current = true;
+        isRemovedRef.current = false;
+        setRemovedRoomCode(null);
+      }
+
       setRoom(foundRoom);
       setMembers(roomMembers);
     } catch (err) {
@@ -69,9 +118,9 @@ export function useRoom(roomCode?: string): UseRoomReturn {
     } finally {
       setIsLoading(false);
     }
-  }, [roomCode]);
+  }, [roomCode, activeGuestId]);
 
-  // Initial fetch and subscription
+  // Initial fetch and fallback listeners
   React.useEffect(() => {
     let isMounted = true;
 
@@ -82,7 +131,7 @@ export function useRoom(roomCode?: string): UseRoomReturn {
       }
     });
 
-    // Listen to storage events (cross-tab sync) and local event dispatches
+    // Listen to storage events (local mode cross-tab sync) and focus updates
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key === "vayro_rooms_data" || e.key === "vayro_room_members_data") {
         void fetchRoomData();
@@ -133,37 +182,39 @@ export function useRoom(roomCode?: string): UseRoomReturn {
   const canStartConvoy = isHost && readyMembersCount > 0;
   const isCloudBackend = React.useMemo(() => roomService.isCloudBackend(), []);
 
-  // Supabase Realtime synchronization
+  // Supabase Realtime synchronization — active ONLY while authenticated member in active room
   const { status: realtimeStatus, reconnect: reconnectRealtime } = useRoomRealtime({
     roomId: room?.id || null,
     onReconcile: fetchRoomData,
     onRoomClosed: () => {
       setRoom((prev) => (prev ? { ...prev, status: "closed" } : null));
     },
-    enabled: Boolean(room?.id),
+    enabled: Boolean(room?.id) && Boolean(currentMember) && !isRemoved && room?.status !== "closed",
   });
 
   // Actions
   const toggleReadiness = React.useCallback(async () => {
-    if (!room || !currentMember) return;
+    if (!room || !currentMember || isRemovedRef.current) return;
     const nextState = isReady ? "not_ready" : "ready";
     try {
       await roomService.updateMemberReadiness(room.id, currentMember.guestId, nextState);
       await fetchRoomData();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update readiness status.");
+      await fetchRoomData();
     }
   }, [room, currentMember, isReady, fetchRoomData]);
 
   const updateRoom = React.useCallback(
     async (updates: UpdateRoomInput) => {
-      if (!room || !activeGuestId) return;
+      if (!room || !activeGuestId || isRemovedRef.current) return;
       try {
         const updated = await roomService.updateRoom(room.id, activeGuestId, updates);
         setRoom(updated);
         await fetchRoomData();
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to update convoy settings.");
+        await fetchRoomData();
         throw err;
       }
     },
@@ -172,12 +223,13 @@ export function useRoom(roomCode?: string): UseRoomReturn {
 
   const kickMember = React.useCallback(
     async (targetGuestId: string) => {
-      if (!room || !activeGuestId) return;
+      if (!room || !activeGuestId || isRemovedRef.current) return;
       try {
         await roomService.removeMember(room.id, activeGuestId, targetGuestId);
         await fetchRoomData();
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to remove member.");
+        await fetchRoomData();
         throw err;
       }
     },
@@ -186,12 +238,13 @@ export function useRoom(roomCode?: string): UseRoomReturn {
 
   const assignRole = React.useCallback(
     async (targetGuestId: string, role: MemberRole) => {
-      if (!room || !activeGuestId) return;
+      if (!room || !activeGuestId || isRemovedRef.current) return;
       try {
         await roomService.updateMemberRole(room.id, activeGuestId, targetGuestId, role);
         await fetchRoomData();
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to assign member role.");
+        await fetchRoomData();
         throw err;
       }
     },
@@ -200,10 +253,12 @@ export function useRoom(roomCode?: string): UseRoomReturn {
 
   const leaveRoom = React.useCallback(async () => {
     if (!room || !activeGuestId) return { roomClosed: false };
+    isLeavingRef.current = true;
     try {
       const res = await roomService.leaveRoom(room.id, activeGuestId);
       return res;
     } catch (err) {
+      isLeavingRef.current = false;
       setError(err instanceof Error ? err.message : "Failed to leave convoy.");
       return { roomClosed: false };
     }
@@ -214,6 +269,7 @@ export function useRoom(roomCode?: string): UseRoomReturn {
     members,
     isLoading,
     error,
+    isRemoved,
     currentMember,
     isHost,
     readyMembersCount,

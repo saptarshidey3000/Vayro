@@ -19,6 +19,8 @@ export interface Database {
           max_members: number;
           status: "active" | "closed";
           host_user_id: string;
+          sync_version: number;
+          last_event_type: string;
           created_at: string;
           updated_at: string;
         };
@@ -31,6 +33,8 @@ export interface Database {
           max_members?: number;
           status?: "active" | "closed";
           host_user_id: string;
+          sync_version?: number;
+          last_event_type?: string;
           created_at?: string;
           updated_at?: string;
         };
@@ -43,6 +47,8 @@ export interface Database {
           max_members?: number;
           status?: "active" | "closed";
           host_user_id?: string;
+          sync_version?: number;
+          last_event_type?: string;
           created_at?: string;
           updated_at?: string;
         };

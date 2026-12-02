@@ -23,6 +23,7 @@ export interface RoomRealtimeEvent {
   type: RoomRealtimeEventType;
   roomId: string;
   timestamp: number;
+  syncVersion?: number;
   memberId?: string;
   guestId?: string;
   metadata?: Record<string, unknown>;

@@ -11,12 +11,16 @@ import {
 /**
  * Manages Supabase Realtime WebSocket subscriptions for a single convoy room.
  *
- * Implements:
- * - Singleton channel lifecycle per room.
- * - postgres_changes listeners with strict room-level filters.
- * - Reconnection upon network recovery (online/offline events).
- * - Automatic catch-up reconciliation when returning from mobile background/sleep.
- * - Debounced authoritative state reconciliation to handle event bursts.
+ * Security & Reliability Architecture (Phase 06.1):
+ * - Subscribes EXCLUSIVELY to `UPDATE` events on `public.rooms` filtered by
+ *   primary key `id=eq.<roomId>`.
+ * - Does NOT subscribe to `room_members` or `DELETE` events (which cannot be
+ *   RLS-filtered in Supabase Postgres Changes).
+ * - Every committed room or membership mutation updates `public.rooms` via
+ *   atomic triggers, forcing Supabase Realtime to evaluate the `SELECT` RLS
+ *   policy `"Members can view their room"` before delivering any event.
+ * - Tracks monotonic `syncVersion` to ignore out-of-order / stale events.
+ * - Debounces authoritative state reconciliation to coalesce event bursts.
  */
 export class RoomChannelManager implements IRoomChannelManager {
   private channel: RealtimeChannel | null = null;
@@ -24,6 +28,7 @@ export class RoomChannelManager implements IRoomChannelManager {
   private options: RealtimeSubscriptionOptions | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private client: SupabaseClient | null = null;
+  private lastSyncVersion = 0;
 
   constructor() {
     this.handleOnline = this.handleOnline.bind(this);
@@ -42,20 +47,43 @@ export class RoomChannelManager implements IRoomChannelManager {
     }
   }
 
+  private teardownChannel(): void {
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+
+    if (typeof window !== "undefined") {
+      window.removeEventListener("online", this.handleOnline);
+      window.removeEventListener("offline", this.handleOffline);
+      document.removeEventListener("visibilitychange", this.handleVisibilityChange);
+    }
+
+    if (this.channel && this.client) {
+      this.client.removeChannel(this.channel).catch(() => {});
+      this.channel = null;
+    }
+  }
+
   public subscribe(options: RealtimeSubscriptionOptions): void {
     if (!options.roomId) {
-      this.setStatus("DISCONNECTED");
+      this.unsubscribe();
       return;
     }
 
-    // If already subscribed to this room and active, no duplicate subscription
-    if (this.options?.roomId === options.roomId && this.channel && this.status === "CONNECTED") {
+    // Avoid duplicate subscriptions when already connecting or connected to the same room
+    if (
+      this.options?.roomId === options.roomId &&
+      this.channel &&
+      (this.status === "CONNECTED" || this.status === "CONNECTING")
+    ) {
       this.options = options;
       return;
     }
 
-    this.unsubscribe();
+    this.teardownChannel();
     this.options = options;
+    this.lastSyncVersion = 0;
 
     if (!isSupabaseConfigured() || typeof window === "undefined") {
       // Local fallback mode when Supabase credentials are not configured
@@ -71,30 +99,21 @@ export class RoomChannelManager implements IRoomChannelManager {
 
     this.client = supabase;
     this.setStatus("CONNECTING");
+    this.openChannel(options.roomId, supabase);
+  }
 
-    const channelName = `realtime:vayro_room:${options.roomId}`;
+  private openChannel(roomId: string, supabase: SupabaseClient): void {
+    const channelName = `realtime:vayro_room:${roomId}`;
 
     this.channel = supabase
       .channel(channelName)
       .on(
         "postgres_changes",
         {
-          event: "*",
+          event: "UPDATE",
           schema: "public",
           table: "rooms",
-          filter: `id=eq.${options.roomId}`,
-        },
-        (payload: SupabasePostgresPayload) => {
-          this.handleIncomingPayload(payload);
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "room_members",
-          filter: `room_id=eq.${options.roomId}`,
+          filter: `id=eq.${roomId}`,
         },
         (payload: SupabasePostgresPayload) => {
           this.handleIncomingPayload(payload);
@@ -110,6 +129,8 @@ export class RoomChannelManager implements IRoomChannelManager {
       switch (channelStatus) {
         case "SUBSCRIBED":
           this.setStatus("CONNECTED");
+          // Reconcile authoritative state upon (re)subscription so missed events are recovered
+          this.triggerDebouncedReconcile();
           break;
         case "TIMED_OUT":
           this.setStatus("RECONNECTING");
@@ -139,10 +160,18 @@ export class RoomChannelManager implements IRoomChannelManager {
       this.options.roomId
     );
 
-    if (event) {
-      this.options.onEvent?.(event);
-      this.triggerDebouncedReconcile();
+    if (!event) return;
+
+    // Ignore stale events whose syncVersion is older than the highest observed revision
+    if (typeof event.syncVersion === "number") {
+      if (this.lastSyncVersion > 0 && event.syncVersion < this.lastSyncVersion) {
+        return;
+      }
+      this.lastSyncVersion = event.syncVersion;
     }
+
+    this.options.onEvent?.(event);
+    this.triggerDebouncedReconcile();
   }
 
   /**
@@ -160,17 +189,25 @@ export class RoomChannelManager implements IRoomChannelManager {
   }
 
   public reconnect(): void {
-    if (!this.options?.roomId) return;
+    const currentOptions = this.options;
+    if (!currentOptions?.roomId) return;
+
+    this.teardownChannel();
     this.setStatus("RECONNECTING");
 
-    if (this.channel && this.client) {
-      this.client.removeChannel(this.channel).catch(() => {});
-      this.channel = null;
+    if (!isSupabaseConfigured() || typeof window === "undefined") {
+      this.setStatus("DISCONNECTED");
+      return;
     }
 
-    const currentOptions = this.options;
-    this.options = null;
-    this.subscribe(currentOptions);
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) {
+      this.setStatus("DISCONNECTED");
+      return;
+    }
+
+    this.client = supabase;
+    this.openChannel(currentOptions.roomId, supabase);
     this.triggerDebouncedReconcile();
   }
 
@@ -194,23 +231,9 @@ export class RoomChannelManager implements IRoomChannelManager {
   }
 
   public unsubscribe(): void {
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
-    }
-
-    if (typeof window !== "undefined") {
-      window.removeEventListener("online", this.handleOnline);
-      window.removeEventListener("offline", this.handleOffline);
-      document.removeEventListener("visibilitychange", this.handleVisibilityChange);
-    }
-
-    if (this.channel && this.client) {
-      this.client.removeChannel(this.channel).catch(() => {});
-      this.channel = null;
-    }
-
+    this.teardownChannel();
     this.options = null;
+    this.lastSyncVersion = 0;
     this.setStatus("DISCONNECTED");
   }
 }

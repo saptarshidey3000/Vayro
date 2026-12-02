@@ -51,6 +51,7 @@ export default function RoomLobbyPage({ params }: PageProps) {
     members,
     isLoading,
     error,
+    isRemoved,
     currentMember,
     isHost,
     readyMembersCount,
@@ -91,17 +92,26 @@ export default function RoomLobbyPage({ params }: PageProps) {
     }
   }, [isHydrated, activeProfile, router]);
 
-  // Auto-join if user has profile, room exists, but user isn't in member list yet
+  // Auto-join if user has profile, active room exists, user hasn't been removed, and isn't in member list yet
   const hasAttemptedJoin = React.useRef(false);
   React.useEffect(() => {
     let isCancelled = false;
-    if (!isLoading && room && activeProfile && !currentMember && !hasAttemptedJoin.current) {
+    if (
+      !isLoading &&
+      !isRemoved &&
+      room &&
+      room.status === "active" &&
+      activeProfile &&
+      !currentMember &&
+      !hasAttemptedJoin.current
+    ) {
       hasAttemptedJoin.current = true;
       Promise.resolve().then(() => {
         if (isCancelled) return;
         setIsAutoJoining(true);
         roomService
           .joinRoom(code, activeProfile)
+          .then(() => refresh())
           .catch(() => {
             // Handled by room state error
           })
@@ -113,7 +123,7 @@ export default function RoomLobbyPage({ params }: PageProps) {
     return () => {
       isCancelled = true;
     };
-  }, [isLoading, room, activeProfile, currentMember, code]);
+  }, [isLoading, isRemoved, room, activeProfile, currentMember, code, refresh]);
 
   const handleCopyCode = () => {
     if (!room) return;
@@ -181,6 +191,47 @@ export default function RoomLobbyPage({ params }: PageProps) {
             {isAutoJoining ? "Joining Convoy Roster..." : "Connecting to Convoy Lobby..."}
           </p>
         </div>
+      </div>
+    );
+  }
+
+  if (isRemoved) {
+    return (
+      <div className="min-h-screen bg-background text-foreground flex flex-col justify-between">
+        <header className="border-b border-border/80 bg-surface/80 backdrop-blur-md sticky top-0 z-30">
+          <SectionContainer className="py-3 flex items-center justify-between">
+            <VayroLogo variant="compact" size="sm" />
+            <Link href="/">
+              <Button variant="ghost" size="sm" leftIcon={<ArrowLeft className="h-4 w-4" />}>
+                Home
+              </Button>
+            </Link>
+          </SectionContainer>
+        </header>
+
+        <main className="flex-1 flex flex-col items-center justify-center p-4">
+          <SectionContainer className="max-w-md w-full space-y-4 text-center">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-destructive/10 border border-destructive/30 text-destructive">
+              <ShieldAlert className="h-7 w-7 stroke-[2.5]" />
+            </div>
+            <h1 className="text-2xl font-black text-foreground">Access Revoked</h1>
+            <p className="text-xs text-muted-foreground">
+              You were removed from convoy room &quot;{code}&quot; by the host and no longer have access to its roster or updates.
+            </p>
+            <div className="pt-2 flex flex-col sm:flex-row gap-3">
+              <Link href="/join-room" className="flex-1">
+                <Button size="lg" className="w-full">
+                  Join Another Convoy
+                </Button>
+              </Link>
+              <Link href="/" className="flex-1">
+                <Button size="lg" variant="outline" className="w-full">
+                  Return Home
+                </Button>
+              </Link>
+            </div>
+          </SectionContainer>
+        </main>
       </div>
     );
   }

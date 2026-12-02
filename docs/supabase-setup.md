@@ -76,14 +76,18 @@ VAYRO offers frictionless, zero-registration guest access for drivers:
    - Click **"New query"**.
    - Copy contents of [supabase/migrations/20261129000005_realtime_publication.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000005_realtime_publication.sql).
    - Paste into SQL Editor and click **"Run"**.
-8. Verify output confirms:
+8. **Run Migration 6 (Realtime Security & DELETE-Event Hardening):**
+   - Click **"New query"**.
+   - Copy contents of [supabase/migrations/20261129000006_realtime_security_hardening.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000006_realtime_security_hardening.sql).
+   - Paste into SQL Editor and click **"Run"**.
+9. Verify output confirms:
    - `rooms` and `room_members` tables created with indexes and constraints.
    - Non-recursive helper function `get_auth_user_room_ids()` applied to RLS policies.
    - Guard trigger `trg_guard_member_role_changes` declared as `SECURITY INVOKER` with dual verification (`current_user` check + transaction-scoped `vayro.trusted_context`).
    - Direct table-level write operations (`INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER`) fully revoked from `authenticated`, `anon`, and `PUBLIC`.
    - Obsolete client mutation RLS policies removed (`Host can update their room`, `Users can update their own member record`, `Users can delete own record or host can remove members`).
    - Tables strictly read-only (`SELECT` only) for clients via RLS; all mutations strictly routed through atomic `SECURITY DEFINER` procedures.
-   - `REPLICA IDENTITY FULL` enabled on `rooms` and `room_members` and tables added to `supabase_realtime` publication for instant cross-device synchronization.
+   - `public.room_members` removed from `supabase_realtime` publication and `REPLICA IDENTITY DEFAULT` restored on both tables; `public.rooms` publishes strictly RLS-gated `UPDATE` sync signals (`sync_version`, `last_event_type`) driven by atomic database triggers.
 
 ---
 
@@ -101,6 +105,8 @@ VAYRO offers frictionless, zero-registration guest access for drivers:
 | `max_members` | INTEGER | CHECK (>= 2 AND <= 20) | Maximum vehicle capacity |
 | `status` | TEXT | CHECK in ('active', 'closed') | Room operational state |
 | `host_user_id` | UUID | NOT NULL | Authenticated Supabase user ID of current host |
+| `sync_version` | BIGINT | NOT NULL, DEFAULT 1 | Monotonic revision counter incremented atomically on updates |
+| `last_event_type` | TEXT | NOT NULL, DEFAULT 'room_created' | Classification of last committed room or membership event |
 | `created_at` | TIMESTAMPTZ | NOT NULL, DEFAULT now() | Room creation timestamp |
 | `updated_at` | TIMESTAMPTZ | NOT NULL, DEFAULT now() | Last update timestamp |
 

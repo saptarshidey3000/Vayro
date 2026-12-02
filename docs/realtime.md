@@ -1,78 +1,78 @@
-# VAYRO — Realtime Room Synchronization (Phase 06)
+# VAYRO — Realtime Room Synchronization (Phase 06 / 06.1)
 
 > **Product:** VAYRO — MOVE AS ONE.  
-> **Phase:** 06 of 12 — Realtime Room Synchronization  
-> **Architecture:** Supabase Realtime (`postgres_changes`), Non-recursive RLS Filtering, `REPLICA IDENTITY FULL`, Authoritative State Reconciliation
+> **Phase:** 06 & 06.1 — Hardened Realtime Room Synchronization  
+> **Architecture:** Supabase Realtime (`postgres_changes` on `public.rooms` `UPDATE` only), Atomic DB Sync Triggers, Strict `SELECT` RLS Enforcement, Authoritative State Reconciliation
 
 ---
 
 ## 1. Overview
 
-Phase 06 establishes real-time synchronization across devices in VAYRO. When any convoy event occurs—a member joins, leaves, is removed by the host, toggles readiness, has their formation role changed, or when the host closes the convoy—all connected mobile devices and clients in the convoy receive instant live updates without requiring manual page refreshes.
+Phase 06 & 06.1 establish secure, real-time synchronization across devices in VAYRO. When any convoy event occurs—a member joins, leaves, is removed by the host, toggles readiness, has their formation role changed, host transfers, or when the host closes the convoy—all connected authorized devices in the convoy receive instant live updates without requiring manual page refreshes.
 
 ---
 
 ## 2. Chosen Realtime Architecture & Security Decision
 
-### Why `postgres_changes` + Authoritative State Reconciliation?
+### Why `public.rooms` `UPDATE`-Only Replication + Atomic Triggers?
 
-We investigated two architectural patterns:
-1. **Client-Broadcast Channels:** Untrusted clients emit broadcast events directly via WebSockets.
-2. **Database Replication (`postgres_changes`) + Authoritative Reconciliation:** The PostgreSQL database engine emits WAL records upon transaction commit. Authenticated clients subscribe with row-level RLS filters and reconcile state authoritatively.
+During the Phase 06.1 security audit, subscribing directly to `room_members` (`event: "*"`, including `DELETE` with `REPLICA IDENTITY FULL`) was identified as unsafe and unreliable because:
+1. **Supabase Postgres Changes does NOT apply `SELECT` RLS policies to `DELETE` events** (since the deleted row no longer exists at evaluation time).
+2. **Column filters (e.g., `room_id=eq.<id>`) are not reliably supported for `DELETE` events** in Postgres Changes.
+3. Publishing `room_members` streams member metadata (`display_name`, `callsign`, `vehicle_label`, `user_id`, `guest_id`) over WebSockets rather than minimal room-level signals.
 
-### Security Comparison:
+### Hardened Event Strategy (Migration 6):
 
-| Criterion | Client-Broadcast Channels | Database Replication (`postgres_changes`) |
-| :--- | :--- | :--- |
-| **Tamper Resistance** | Vulnerable: clients could forge fake role/host events. | **Unbreachable:** Events originate strictly from PostgreSQL WAL commits. |
-| **RLS Integrity** | Requires additional messaging security layer. | **Native:** Supabase Realtime checks table `SELECT` RLS policy for the subscriber's JWT. |
-| **Privilege Model** | Independent of table privileges. | **Zero Weakening:** Direct `INSERT`, `UPDATE`, `DELETE` remain 100% revoked. |
-| **State Consistency** | Payloads might drift from database truth. | **Guaranteed:** Reconciled directly against authoritative Supabase RPCs/tables. |
-
-**Selected Decision:** We chose **Supabase Postgres Changes with Authoritative State Reconciliation**.
-- Realtime events are treated as **untrusted signaling triggers**.
-- Upon receiving a validated event for the subscribed room, the client executes a debounced (150ms) authoritative state refresh using `roomService.getRoomById()` and `roomService.getRoomMembers()`.
-- Even if an attacker were to inject an invalid event payload into their local browser socket, the client reconciles against PostgreSQL, ensuring client state can never drift or be forged.
+1. **Remove `public.room_members` from `supabase_realtime`:**
+   - Only `public.rooms` remains in the `supabase_realtime` publication.
+   - Both `public.rooms` and `public.room_members` use `REPLICA IDENTITY DEFAULT`.
+2. **Database-Originated Sync Signals:**
+   - `public.rooms` tracks `sync_version` (`BIGINT`) and `last_event_type` (`TEXT`).
+   - An atomic `AFTER INSERT OR UPDATE OR DELETE` trigger (`notify_room_membership_change()`) on `public.room_members` updates `public.rooms` in the **same transaction** as any membership change.
+   - A `BEFORE UPDATE` trigger (`prepare_room_sync_update()`) on `public.rooms` monotonically increments `sync_version` and classifies room updates (`room_closed`, `host_changed`, `room_updated`).
+3. **RLS-Gated `UPDATE`-Only Subscription:**
+   - Clients subscribe **exclusively** to `event: "UPDATE"` on `public.rooms` with primary-key filter `filter: id=eq.${roomId}`.
+   - Supabase Realtime evaluates `"Members can view their room"` (`id IN (SELECT public.get_auth_user_room_ids())`) before delivering any `UPDATE` payload.
+   - Because `DELETE` from `room_members` commits in the same transaction before `rooms` `UPDATE` is delivered, a **removed or departed member** immediately fails the `SELECT` RLS check and **cannot receive further protected room updates**.
+4. **Authoritative Reconciliation:**
+   - Incoming `rooms` `UPDATE` events act strictly as untrusted signaling triggers.
+   - Clients execute a debounced (150ms) authoritative fetch (`getRoomByCode` + `getRoomMembers`) and verify monotonic `syncVersion` to discard stale events.
+   - Zero client-broadcast publishing is used.
 
 ---
 
-## 3. Database Replication & Migration 5
+## 3. Database Replication & Migrations 5–6
 
-For Supabase Realtime to stream row-level changes, two database configurations are applied in [supabase/migrations/20261129000005_realtime_publication.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000005_realtime_publication.sql):
-
-1. **`REPLICA IDENTITY FULL`**:
-   ```sql
-   ALTER TABLE public.rooms REPLICA IDENTITY FULL;
-   ALTER TABLE public.room_members REPLICA IDENTITY FULL;
-   ```
-   *Rationale:* By default, PostgreSQL logical replication includes only the primary key on `UPDATE` and `DELETE`. `REPLICA IDENTITY FULL` ensures the complete `OLD` row (including `room_id`, `guest_id`, `role`, and `is_host`) is broadcast, allowing client-side filters (`room_id=eq.${roomId}`) and event parsers to identify departed members and room IDs.
-
-2. **`supabase_realtime` Publication**:
-   ```sql
-   ALTER PUBLICATION supabase_realtime ADD TABLE public.rooms;
-   ALTER PUBLICATION supabase_realtime ADD TABLE public.room_members;
-   ```
-   *Rationale:* Registers the tables with Supabase's CDC (Change Data Capture) replication stream.
+- [supabase/migrations/20261129000005_realtime_publication.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000005_realtime_publication.sql): Initial Realtime publication setup.
+- [supabase/migrations/20261129000006_realtime_security_hardening.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000006_realtime_security_hardening.sql):
+  - Drops `public.room_members` from `supabase_realtime`.
+  - Restores `REPLICA IDENTITY DEFAULT` on `rooms` and `room_members`.
+  - Adds `sync_version` and `last_event_type` to `public.rooms`.
+  - Installs `prepare_room_sync_update()` and `notify_room_membership_change()` triggers.
+  - Revokes execute privileges on trigger functions from `PUBLIC`, `anon`, and `authenticated`.
 
 ---
 
 ## 4. Realtime Event Contracts
 
-Incoming PostgreSQL change payloads are parsed and normalized by `src/features/rooms/realtime/event-parser.ts`:
+Incoming `rooms` `UPDATE` payloads are parsed and sanitized by [event-parser.ts](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/src/features/rooms/realtime/event-parser.ts). Any non-`rooms` or non-`UPDATE` payload (including any `DELETE`) is discarded immediately.
 
-| Event Type | Trigger Table | Operation | Trigger Condition |
-| :--- | :--- | :--- | :--- |
-| `room_created` | `rooms` | `INSERT` | New convoy room record created |
-| `room_updated` | `rooms` | `UPDATE` | Room name, description, or capacity modified |
-| `room_closed` | `rooms` | `UPDATE` / `DELETE` | `NEW.status = 'closed'` or room record deleted |
-| `member_joined` | `room_members` | `INSERT` | New driver/vehicle joined convoy roster |
-| `member_left` | `room_members` | `DELETE` | Member left or was dismissed by host |
-| `member_readiness_changed` | `room_members` | `UPDATE` | `NEW.readiness <> OLD.readiness` |
-| `member_role_changed` | `room_members` | `UPDATE` | `NEW.role <> OLD.role` (`lead`, `tail`, `member`) |
-| `host_changed` | `room_members` / `rooms` | `UPDATE` | `NEW.is_host <> OLD.is_host` or `host_user_id` updated |
+| Event Type | Originating Database Mutation | Resulting `rooms.last_event_type` |
+| :--- | :--- | :--- |
+| `room_created` | `create_room_with_host` | `room_created` |
+| `room_updated` | `update_room_settings` | `room_updated` |
+| `room_closed` | `update_room_settings` / `leave_room_atomic` (last member) | `room_closed` |
+| `member_joined` | `join_room_atomic` | `member_joined` |
+| `member_left` | `leave_room_atomic` / `remove_member_atomic` | `member_left` |
+| `member_readiness_changed` | `update_member_readiness_atomic` | `member_readiness_changed` |
+| `member_role_changed` | `update_member_role_atomic` | `member_role_changed` |
+| `host_changed` | `leave_room_atomic` (host departure) / role update | `host_changed` |
 
-### Cross-Room Isolation:
-The parser strictly discards any event where `payload.roomId !== currentSubscribedRoomId`. Subscriptions are filtered server-side (`id=eq.${roomId}` and `room_id=eq.${roomId}`) and validated client-side.
+### Cross-Room Isolation & Removed-Member Access Control:
+- Server-side filter `id=eq.${roomId}` + RLS `SELECT` policy (`get_auth_user_room_ids()`) prevents non-members and members of other rooms from receiving any updates.
+- Client parser verifies `rowId === expectedRoomId` and monotonic `syncVersion`.
+- `useRoomRealtime` is gated on `Boolean(room?.id) && Boolean(currentMember) && !isRemoved && room?.status !== "closed"`.
+- If a previously joined member is missing from the roster on reconciliation (`isRemoved = true`), the channel is immediately unsubscribed, auto-rejoin is blocked, and an **Access Revoked** screen is displayed.
 
 ---
 
@@ -80,22 +80,16 @@ The parser strictly discards any event where `payload.roomId !== currentSubscrib
 
 ### Status State Machine:
 - `CONNECTING`: Establishing WebSocket connection to Supabase Realtime.
-- `CONNECTED`: Channel subscribed and active (`SUBSCRIBED`). Live indicator displays green pulsing glow.
+- `CONNECTED`: Channel subscribed and active (`SUBSCRIBED`). Triggers catch-up reconciliation.
 - `RECONNECTING`: Network interruption detected or socket timeout (`TIMED_OUT`).
-- `DISCONNECTED`: Cleanly unsubscribed upon leaving lobby or unmounting.
+- `DISCONNECTED`: Cleanly unsubscribed upon leaving lobby, removal, room closure, or unmounting.
 - `ERROR`: Channel error or authorization rejection.
 
 ### Mobile Reconnection & Catch-Up:
-1. **Network Interruption (`online` / `offline`):**
-   - When connection drops, status switches to `RECONNECTING`.
-   - When device comes back online, `RoomChannelManager` automatically reconnects and triggers an authoritative state reconciliation.
-2. **Mobile Screen Sleep / Tab Backgrounding (`visibilitychange`):**
-   - Smartphones running mobile browsers often suspend WebSockets when the screen turns off.
-   - When the driver reopens their phone (`document.visibilityState === 'visible'`), the manager verifies channel health, reconnects if needed, and triggers a state refresh to recover any events missed while sleeping.
-3. **Burst Coalescing (Debouncing):**
-   - When multiple members join or toggle readiness simultaneously, events are coalesced within a 150ms window into a single database refresh, preventing query spam.
-4. **Manual Fallback:**
-   - The manual **"Sync Roster"** button remains present in the room lobby as an explicit user-driven escape hatch.
+1. **Network Interruption (`online` / `offline`):** Automatically switches to `RECONNECTING` and re-subscribes with authoritative catch-up when online (unless removed/closed).
+2. **Mobile Screen Sleep / Tab Backgrounding (`visibilitychange`):** Verifies channel health on resume and triggers authoritative state catch-up.
+3. **Burst Coalescing (Debouncing):** 150ms debounce coalesces rapid event bursts into a single authoritative fetch.
+4. **Manual Fallback:** **"Sync Roster"** button remains available in the Convoy Lobby.
 
 ---
 
@@ -104,14 +98,15 @@ The parser strictly discards any event where `payload.roomId !== currentSubscrib
 All Realtime logic is modularized in `src/features/rooms/realtime/`:
 
 - [types.ts](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/src/features/rooms/realtime/types.ts): Strongly typed statuses, event contracts, and interfaces.
-- [event-parser.ts](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/src/features/rooms/realtime/event-parser.ts): Payload sanitization, event classification, and cross-room filtering.
-- [room-channel-manager.ts](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/src/features/rooms/realtime/room-channel-manager.ts): Channel lifecycle, deduplication, debounce timer, and network event listeners.
-- [use-room-realtime.ts](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/src/features/rooms/realtime/use-room-realtime.ts): React 19 hook providing reactive status and event handlers.
+- [event-parser.ts](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/src/features/rooms/realtime/event-parser.ts): Strictly validates `rooms` `UPDATE` payloads, cross-room filtering, and `syncVersion`.
+- [room-channel-manager.ts](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/src/features/rooms/realtime/room-channel-manager.ts): Singleton channel manager, monotonic `syncVersion` guard, debounce timer, and network listeners.
+- [use-room-realtime.ts](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/src/features/rooms/realtime/use-room-realtime.ts): React 19 hook for subscription lifecycle management.
 - [components/realtime-status-pill.tsx](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/src/features/rooms/realtime/components/realtime-status-pill.tsx): Compact automotive status indicator badge.
 
 ---
 
 ## 7. Known Limitations & Future Work
 
-- **Supabase Realtime Free Tier Limits:** Supabase free tier supports up to 200 concurrent Realtime connections, which comfortably supports ~20 concurrent 10-vehicle convoys.
-- **Offline Mesh Fallback (Future Phase):** When driving outside cellular coverage, WebSockets pause. Future phases will introduce WebRTC P2P mesh and offline local radio sync.
+- **Idle Removed Member Detection:** Because RLS immediately revokes event delivery to a removed member at the moment of deletion (preventing data leakage), an idle kicked client sitting untouched discovers their removal on their next action, tab/screen wake, network reconnect, or manual Sync Roster check.
+- **Supabase Realtime Free Tier Limits:** Supabase free tier supports up to 200 concurrent Realtime connections.
+- **Offline Mesh Fallback (Future Phase):** Future phases will address cellular dead zones.

@@ -115,11 +115,12 @@ Client boundaries are placed strictly where browser APIs and interaction are req
   - Row Level Security (RLS) policies prevent unauthorized row visibility using non-recursive helper `get_auth_user_room_ids()`.
   - All state mutations are handled exclusively by atomic `SECURITY DEFINER` stored procedures.
   - Role tampering is prevented by `SECURITY INVOKER` trigger `guard_member_role_changes()` with dual caller checks.
-- **Supabase Realtime Synchronization (Phase 06):**
-  - **Replication (`postgres_changes`):** CDC stream publishes committed mutations on `rooms` and `room_members` (`REPLICA IDENTITY FULL`).
-  - **Authoritative Reconciliation:** Incoming events act as lightweight signaling triggers, causing the client to reconcile authoritative state from PostgreSQL with a 150ms debounce window.
-  - **Reconnection & Catch-Up:** Automatic recovery upon network restoration (`online`/`offline`) and mobile screen sleep (`visibilitychange`).
-  - **Cross-Room Isolation:** Server-side room filters (`id=eq.${roomId}`, `room_id=eq.${roomId}`) and client-side room ID validation guarantee zero cross-room data leakage.
+- **Supabase Realtime Synchronization (Phase 06 & 06.1):**
+  - **RLS-Gated Replication (`postgres_changes`):** Only `public.rooms` is published (`REPLICA IDENTITY DEFAULT`), and clients subscribe exclusively to `UPDATE` events filtered by `id=eq.${roomId}`. `public.room_members` is excluded from Realtime publication so `DELETE` events and member PII are never exposed over WebSockets.
+  - **Atomic Sync Triggers:** Membership mutations on `room_members` atomically increment `rooms.sync_version` and `rooms.last_event_type` within the same transaction, ensuring removed members immediately fail `SELECT` RLS checks at delivery time.
+  - **Authoritative Reconciliation:** Incoming events act as untrusted signaling triggers, causing the client to reconcile authoritative state from PostgreSQL with a 150ms debounce window and monotonic `sync_version` check.
+  - **Reconnection & Catch-Up:** Automatic recovery upon network restoration (`online`/`offline`) and mobile screen sleep (`visibilitychange`), while immediately revoking subscriptions if a member is removed.
+  - **Cross-Room Isolation:** Server-side primary-key filters (`id=eq.${roomId}`), RLS enforcement (`get_auth_user_room_ids()`), and client-side room ID validation guarantee zero cross-room data leakage.
 
 ---
 
