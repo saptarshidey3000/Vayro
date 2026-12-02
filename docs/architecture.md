@@ -103,20 +103,23 @@ Client boundaries are placed strictly where browser APIs and interaction are req
 
 ---
 
-## 4. Planned Backend Architecture (Supabase)
+## 4. Backend & Realtime Architecture (Supabase)
 
-*Target: Phase 05*
+*Phases 05 & 06 (Implemented)*
 
 - **PostgreSQL Database:**
-  - `rooms`: Convoy rooms, 6-character access codes, host identity, configuration.
-  - `members`: Active room participants, callsign, vehicle type, role (`lead`, `tail`, `member`), last active timestamp.
-  - `telemetry_logs`: Historical coordinate points (optional / session-scoped).
-- **Row Level Security (RLS):**
-  - Room visibility and member mutations restricted to members currently possessing the valid room code / guest token.
-  - Server-side administrative operations gated using `SUPABASE_SERVICE_ROLE_KEY` exclusively within server routes / Edge Functions.
-- **Supabase Realtime (Presence & Broadcast):**
-  - **Presence:** High-frequency, ephemeral member presence tracking (online/offline status, battery level).
-  - **Broadcast Channels:** Low-latency pub/sub for location updates (1–3 second intervals) bypassing disk persistence to minimize database write load and latency.
+  - `rooms`: Convoy rooms, unique codes (`VY-XXXXXX`), host identity, capacity limits, lifecycle status (`active`, `closed`).
+  - `room_members`: Active convoy participants, guest ID, callsign, vehicle metadata, formation role (`lead`, `tail`, `member`), readiness state (`ready`, `not_ready`).
+- **Security & Authorization Model:**
+  - Tables are strictly read-only for clients via PostgREST (`INSERT`, `UPDATE`, `DELETE` revoked from `authenticated`, `anon`, and `PUBLIC`).
+  - Row Level Security (RLS) policies prevent unauthorized row visibility using non-recursive helper `get_auth_user_room_ids()`.
+  - All state mutations are handled exclusively by atomic `SECURITY DEFINER` stored procedures.
+  - Role tampering is prevented by `SECURITY INVOKER` trigger `guard_member_role_changes()` with dual caller checks.
+- **Supabase Realtime Synchronization (Phase 06):**
+  - **Replication (`postgres_changes`):** CDC stream publishes committed mutations on `rooms` and `room_members` (`REPLICA IDENTITY FULL`).
+  - **Authoritative Reconciliation:** Incoming events act as lightweight signaling triggers, causing the client to reconcile authoritative state from PostgreSQL with a 150ms debounce window.
+  - **Reconnection & Catch-Up:** Automatic recovery upon network restoration (`online`/`offline`) and mobile screen sleep (`visibilitychange`).
+  - **Cross-Room Isolation:** Server-side room filters (`id=eq.${roomId}`, `room_id=eq.${roomId}`) and client-side room ID validation guarantee zero cross-room data leakage.
 
 ---
 

@@ -7,7 +7,7 @@
     "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test tests/unit/room-domain.test.mjs tests/unit/security-audit.test.mjs"
+    "test": "node --test tests/unit/room-domain.test.mjs tests/unit/security-audit.test.mjs tests/unit/realtime-sync.test.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

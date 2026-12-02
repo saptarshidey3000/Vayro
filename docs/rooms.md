@@ -138,9 +138,22 @@ The application now supports full cross-device room persistence via Supabase Pos
 
 ---
 
-## 6. Architectural Bridge to Phase 06 (Realtime Synchronization)
+## 6. Realtime Room Synchronization (Phase 06 Completed)
 
-In Phase 06, Supabase Realtime will replace manual roster polling and storage events:
-1. `supabase.channel('room:VY-XXXXXX')` for live member presence and join/leave notifications.
-2. WebSockets for instant readiness state updates across connected devices.
-3. Driver heartbeat monitoring for offline detection.
+In Phase 06, Supabase Realtime enables automated, instant cross-device room and roster synchronization:
+
+1. **Replication Stream (`postgres_changes`):**
+   - Subscribes to changes on `rooms` (filtered by `id=eq.${roomId}`) and `room_members` (filtered by `room_id=eq.${roomId}`).
+   - Backed by `REPLICA IDENTITY FULL` on both tables ([supabase/migrations/20261129000005_realtime_publication.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000005_realtime_publication.sql)).
+2. **Authoritative State Reconciliation:**
+   - Realtime events are treated as untrusted signaling triggers.
+   - Incoming events trigger a debounced (150ms) refresh using `roomService.getRoomById` and `roomService.getRoomMembers`, guaranteeing zero drift or client-side payload tampering.
+3. **Reconnection & Resilience:**
+   - Detects network drops (`online` / `offline` events) and auto-reconnects with state catch-up.
+   - Recovers state when phone wakes up from screen sleep or background tabs (`visibilitychange`).
+4. **UI Integration:**
+   - Compact `RealtimeStatusPill` in Convoy Lobby displaying `LIVE SYNC`, `CONNECTING`, `RECONNECTING`, or `SYNC PAUSED`.
+   - Automated closed room transition and dismissal notifications.
+   - Manual "Sync Roster" fallback button preserved.
+5. **Detailed Documentation:**
+   - Complete architectural breakdown in [docs/realtime.md](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/docs/realtime.md).

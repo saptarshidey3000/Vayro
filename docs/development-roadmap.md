@@ -84,10 +84,18 @@
 - [x] Comprehensive setup documentation in `docs/supabase-setup.md`.
 - [x] Strict TypeScript, ESLint, unit tests, and production build verification.
 
-### Phase 06: Live Group Synchronization
-- Supabase Realtime channel integration for presence tracking.
-- Driver heartbeat monitoring (detecting dropped connections / tunnels).
-- Transient pub/sub broadcast for low-latency state changes.
+### Phase 06: Realtime Room Synchronization (Completed)
+- [x] Supabase Realtime integration via `postgres_changes` on `rooms` and `room_members` tables.
+- [x] Realtime publication migration (`supabase/migrations/20261129000005_realtime_publication.sql`) with `REPLICA IDENTITY FULL`.
+- [x] Defense-in-depth: table privileges remain strictly revoked (`SELECT` only); events treated as untrusted signaling triggers.
+- [x] Authoritative state reconciliation debounced at 150ms to handle event bursts without database spam.
+- [x] Cross-room isolation: strict room-level server and client-side event filtering.
+- [x] Reconnection & recovery: automated re-sync upon network `online` and mobile sleep wake-up (`visibilitychange`).
+- [x] Realtime connection state machine (`CONNECTED`, `CONNECTING`, `RECONNECTING`, `DISCONNECTED`, `ERROR`).
+- [x] Compact, mobile-first `RealtimeStatusPill` indicator badge in Convoy Lobby header.
+- [x] Automated closed room view and dismissal detection.
+- [x] Manual "Sync Roster" fallback button preserved.
+- [x] Full unit test suite (46 tests), TypeScript check, ESLint check, and Next.js production build verified.
 
 ### Phase 07: Live Location Tracking and Maps
 - Geolocation API streaming with adaptive throttling.

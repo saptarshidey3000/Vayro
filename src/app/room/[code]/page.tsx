@@ -9,12 +9,12 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SectionContainer } from "@/components/ui/section-container";
-import { VayroLogo, VehicleAvatar, LiveIndicator } from "@/components/shared";
+import { VayroLogo, VehicleAvatar } from "@/components/shared";
 import { useGuestStore } from "@/stores/guest-store";
 import { guestStorage } from "@/lib/storage/guest-storage";
 import { useRoom } from "@/features/rooms/hooks/use-room";
 import { roomService } from "@/features/rooms/services/room-service";
-import { RoomMember } from "@/features/rooms/types";
+import { RoomMember, RealtimeStatusPill } from "@/features/rooms";
 import {
   ArrowLeft,
   Copy,
@@ -57,6 +57,8 @@ export default function RoomLobbyPage({ params }: PageProps) {
     totalMembersCount,
     isReady,
     isCloudBackend,
+    realtimeStatus,
+    reconnectRealtime,
     toggleReadiness,
     refresh,
     updateRoom,
@@ -224,6 +226,47 @@ export default function RoomLobbyPage({ params }: PageProps) {
     );
   }
 
+  if (room.status === "closed") {
+    return (
+      <div className="min-h-screen bg-background text-foreground flex flex-col justify-between">
+        <header className="border-b border-border/80 bg-surface/80 backdrop-blur-md sticky top-0 z-30">
+          <SectionContainer className="py-3 flex items-center justify-between">
+            <VayroLogo variant="compact" size="sm" />
+            <Link href="/">
+              <Button variant="ghost" size="sm" leftIcon={<ArrowLeft className="h-4 w-4" />}>
+                Home
+              </Button>
+            </Link>
+          </SectionContainer>
+        </header>
+
+        <main className="flex-1 flex flex-col items-center justify-center p-4">
+          <SectionContainer className="max-w-md w-full space-y-4 text-center">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-primary/10 border border-primary/30 text-primary">
+              <CheckCircle2 className="h-7 w-7 stroke-[2.5]" />
+            </div>
+            <h1 className="text-2xl font-black text-foreground">Convoy Concluded</h1>
+            <p className="text-xs text-muted-foreground">
+              This convoy session has concluded or been closed by the host. All crew members have stood down.
+            </p>
+            <div className="pt-2 flex flex-col sm:flex-row gap-3">
+              <Link href="/" className="flex-1">
+                <Button size="lg" className="w-full">
+                  Return to Base
+                </Button>
+              </Link>
+              <Link href="/create-room" className="flex-1">
+                <Button size="lg" variant="outline" className="w-full">
+                  Start New Convoy
+                </Button>
+              </Link>
+            </div>
+          </SectionContainer>
+        </main>
+      </div>
+    );
+  }
+
   const readinessPercent = Math.round((readyMembersCount / Math.max(totalMembersCount, 1)) * 100);
 
   return (
@@ -257,7 +300,11 @@ export default function RoomLobbyPage({ params }: PageProps) {
           </div>
 
           <div className="flex items-center gap-2">
-            <LiveIndicator label={isCloudBackend ? "SUPABASE CLOUD" : "LOCAL SESSION"} active />
+            <RealtimeStatusPill
+              status={realtimeStatus}
+              isCloudBackend={isCloudBackend}
+              onRetry={reconnectRealtime}
+            />
             {isHost && (
               <Button
                 variant="ghost"

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Room, RoomMember, UpdateRoomInput, MemberRole } from "../types";
 import { roomService } from "../services/room-service";
+import { useRoomRealtime, RealtimeConnectionStatus } from "../realtime";
 import { useGuestStore } from "@/stores/guest-store";
 import { guestStorage } from "@/lib/storage/guest-storage";
 
@@ -18,6 +19,8 @@ export interface UseRoomReturn {
   isReady: boolean;
   canStartConvoy: boolean;
   isCloudBackend: boolean;
+  realtimeStatus: RealtimeConnectionStatus;
+  reconnectRealtime: () => void;
   refresh: () => Promise<void>;
   toggleReadiness: () => Promise<void>;
   updateRoom: (updates: UpdateRoomInput) => Promise<void>;
@@ -130,6 +133,16 @@ export function useRoom(roomCode?: string): UseRoomReturn {
   const canStartConvoy = isHost && readyMembersCount > 0;
   const isCloudBackend = React.useMemo(() => roomService.isCloudBackend(), []);
 
+  // Supabase Realtime synchronization
+  const { status: realtimeStatus, reconnect: reconnectRealtime } = useRoomRealtime({
+    roomId: room?.id || null,
+    onReconcile: fetchRoomData,
+    onRoomClosed: () => {
+      setRoom((prev) => (prev ? { ...prev, status: "closed" } : null));
+    },
+    enabled: Boolean(room?.id),
+  });
+
   // Actions
   const toggleReadiness = React.useCallback(async () => {
     if (!room || !currentMember) return;
@@ -208,6 +221,8 @@ export function useRoom(roomCode?: string): UseRoomReturn {
     isReady,
     canStartConvoy,
     isCloudBackend,
+    realtimeStatus,
+    reconnectRealtime,
     refresh: fetchRoomData,
     toggleReadiness,
     updateRoom,
