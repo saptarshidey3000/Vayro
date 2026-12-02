@@ -167,6 +167,11 @@ export function ConvoyMap({
         const maplibregl = mod as unknown as typeof import("maplibre-gl");
         maplibreglRef.current = maplibregl;
 
+        // Point MapLibre GL v6 Web Worker explicitly to the bundled worker in /public
+        if (typeof maplibregl.setWorkerUrl === "function") {
+          maplibregl.setWorkerUrl("/maplibre-gl-worker.mjs");
+        }
+
         mapInstance = new maplibregl.Map({
           container: containerRef.current,
           style: resolvedStyle.style,
@@ -185,7 +190,15 @@ export function ConvoyMap({
 
         mapInstance.on("error", () => {
           if (!isDisposed && !hasLoaded) {
-            setMapError("Map tiles failed to load. Telemetry markers remain available.");
+            const styleStr =
+              typeof resolvedStyle.style === "string" ? resolvedStyle.style : "";
+            if (styleStr.includes("/tiles.json")) {
+              setMapError(
+                "Map style URL uses /tiles.json instead of /style.json. Update NEXT_PUBLIC_MAP_STYLE_URL to /style.json."
+              );
+            } else {
+              setMapError("Map tiles failed to load. Telemetry markers remain available.");
+            }
           }
         });
 
