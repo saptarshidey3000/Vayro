@@ -63,6 +63,10 @@ export class RadioService {
     return radioRepository.releaseFloor(roomId, leaseId);
   }
 
+  reconcileRoom(roomId: string): Promise<void> {
+    return radioRepository.reconcileRoom(roomId);
+  }
+
   getFloorState(roomId: string): Promise<RadioFloorState | null> {
     return radioRepository.getFloorState(roomId);
   }

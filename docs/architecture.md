@@ -149,17 +149,17 @@ Client boundaries are placed strictly where browser APIs and interaction are req
 
 ---
 
-## 7. Voice Communication Architecture (LiveKit / WebRTC — Phase 08 Implemented)
+## 7. Voice Communication Architecture (LiveKit / WebRTC — Phase 08 / 08.1 Hardened)
 
-*Phase 08 (Implemented)*
+*Phase 08 / 08.1 (Implemented)*
 
 - **Technology:** LiveKit WebRTC SFU (`livekit-client`, `livekit-server-sdk`), audio-only (`TrackSource.MICROPHONE`).
 - **Topology:** Opaque per-convoy LiveKit rooms (`vayro-convoy-<room_uuid>`) with server-derived participant identities (`<room_uuid>:<auth_uid>`).
 - **Trusted Backend & Single-Speaker Floor:**
-  - `/api/radio/token` issues 15-minute read-only tokens (`canPublish: false`) after Supabase auth + `verify_convoy_radio_access`.
-  - `/api/radio/floor` arbitrates a single active speaker per room via PostgreSQL `public.radio_floor_leases` (`FOR UPDATE` + 30s fenced lease) and dynamically toggles `RoomServiceClient.updateParticipant` microphone permissions (revoking expired prior speakers before granting new ones).
-  - `/api/radio/revoke` disconnects kicked members or deletes the LiveKit room upon host closure.
-- **Push-to-Talk UI (`src/features/communication/`):** Explicit mic disclosure before `getUserMedia`, Web Audio chirp + haptic feedback, autoplay unlock (`room.startAudio()`), and immediate release on `pointerup`/`pointercancel`/`blur`/`visibilitychange`/unmount.
+  - `/api/radio/token` issues 5-minute (`300s`) read-only tokens (`canPublish: false`) after Supabase auth + `verify_convoy_radio_access`.
+  - `/api/radio/floor` arbitrates a single active speaker per room via PostgreSQL `public.radio_floor_leases` (`FOR UPDATE` + 30s fenced lease) and dynamically toggles `RoomServiceClient.updateParticipant` microphone permissions (revoking or forcibly disconnecting expired prior speakers before granting new ones, and disconnecting removed users on renewal failure).
+  - `/api/radio/revoke` verifies PostgreSQL state (`verify_radio_host_revoke`, `verify_radio_self_leave_revocation`, `get_active_radio_roster`) to disconnect removed/departing members (`revokeTokenTs`), delete closed LiveKit rooms, and reconcile active LiveKit participants against `room_members`.
+- **Push-to-Talk UI (`src/features/communication/`):** Explicit mic disclosure before `getUserMedia`, Web Audio chirp + haptic feedback, autoplay unlock (`room.startAudio()`), and immediate `keepalive` release on `pointerup`/`pointercancel`/`blur`/`pagehide`/`visibilitychange`/unmount.
 
 ---
 
@@ -178,5 +178,5 @@ Client boundaries are placed strictly where browser APIs and interaction are req
 | Supabase Backend & RLS | **Implemented** | Phase 05 |
 | Realtime Group Synchronization | **Implemented** | Phase 06 / 06.1 |
 | MapLibre GL JS Convoy Map & Location Audit | **Implemented** | Phase 07 / 07.1 / 07.1.1 |
-| LiveKit Push-to-Talk Voice | **Implemented** | Phase 08 |
+| LiveKit Push-to-Talk Voice & Radio Audit | **Implemented** | Phase 08 / 08.1 |
 | Service Worker PWA Installation | Planned | Phase 09 |

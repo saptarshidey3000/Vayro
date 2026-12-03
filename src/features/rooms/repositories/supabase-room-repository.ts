@@ -305,18 +305,8 @@ export class SupabaseRoomRepository implements IRoomRepository {
       throw new Error("Failed to update room settings.");
     }
 
-    if (updates.status === "closed" && typeof window !== "undefined") {
-      void supabase.auth.getSession().then(({ data: sessionData }) => {
-        const token = sessionData.session?.access_token;
-        return fetch("/api/radio/revoke", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify({ action: "close_room", roomId }),
-        });
-      }).catch(() => {});
+    if (updates.status === "closed") {
+      await this.revokeRadioSafely(supabase, { action: "close_room", roomId });
     }
 
     return mapRoomRowToEntity(data as RoomRow, requesterGuestId);
@@ -411,23 +401,11 @@ export class SupabaseRoomRepository implements IRoomRepository {
       throw new Error(error.message);
     }
 
-    if (typeof window !== "undefined") {
-      void supabase.auth.getSession().then(({ data: sessionData }) => {
-        const token = sessionData.session?.access_token;
-        return fetch("/api/radio/revoke", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify({
-            action: "kick_member",
-            roomId,
-            targetUserId: targetRow.user_id,
-          }),
-        });
-      }).catch(() => {});
-    }
+    await this.revokeRadioSafely(supabase, {
+      action: "kick_member",
+      roomId,
+      targetUserId: targetRow.user_id,
+    });
   }
 
   async leaveRoom(
@@ -443,10 +421,55 @@ export class SupabaseRoomRepository implements IRoomRepository {
       throw new Error(error?.message || "Failed to leave room.");
     }
 
+    await this.revokeRadioSafely(supabase, {
+      action: "leave_self",
+      roomId,
+    });
+
     return {
       roomClosed: Boolean(data.room_closed),
       newHostId: data.new_host_guest_id,
     };
+  }
+
+  /**
+   * Awaits server-side LiveKit revocation with `keepalive: true` and a tight
+   * timeout so immediate page redirects do not cancel revocation while offline
+   * retries never block UI navigation indefinitely.
+   */
+  private async revokeRadioSafely(
+    supabase: ReturnType<SupabaseRoomRepository["getClient"]>,
+    payload:
+      | { action: "close_room"; roomId: string }
+      | { action: "kick_member"; roomId: string; targetUserId: string }
+      | { action: "leave_self"; roomId: string }
+  ): Promise<void> {
+    if (typeof window === "undefined") return;
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      const req = fetch("/api/radio/revoke", {
+        method: "POST",
+        keepalive: true,
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(payload),
+      }).then(
+        () => undefined,
+        () => undefined
+      );
+
+      await Promise.race([
+        req,
+        new Promise<void>((resolve) => {
+          setTimeout(resolve, 2000);
+        }),
+      ]);
+    } catch {
+      // Non-fatal fallback; remaining peers' server reconciliation + short TTL enforce cleanup
+    }
   }
 
   async listActiveRooms(): Promise<Room[]> {

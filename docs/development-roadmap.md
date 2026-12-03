@@ -114,6 +114,7 @@
 - [x] Dynamic LiveKit `RoomServiceClient.updateParticipant` permission switching (revoking expired prior speakers before granting new ones; clients join with `canPublish: false`).
 - [x] Tactile mobile-first `PushToTalkButton`, explicit microphone consent disclosure, autoplay audio unlock (`room.startAudio()`), `CrewRadioView` (`/room/[code]/radio`), Lobby integration, and Convoy Map Crew Radio drawer.
 - [x] Automated unit, mocked LiveKit/concurrency, and static security verification suite (`crew-radio.test.mjs`) + TypeScript, ESLint, and Next.js production build verified.
+- [x] **Phase 08.1 Security, Revocation & Lifecycle Audit:** Migration `000011` (`verify_radio_host_revoke`, `verify_radio_self_leave_revocation`, `get_active_radio_roster`, kicked-member renewal checks), `revokeTokenTs` + 5-minute LiveKit JWT TTL, voluntary leave / last-member LiveKit cleanup, server roster drift reconciliation (`reconcile_room`), fallback disconnect when permission revocation fails, `keepalive: true` + `pagehide` release, and uninterrupted token refresh while holding PTT.
 
 ### Phase 09: PWA Implementation
 - Web App Manifest configuration with standalone display mode.

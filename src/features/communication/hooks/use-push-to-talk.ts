@@ -453,12 +453,14 @@ export function usePushToTalk({
     };
 
     window.addEventListener("blur", handleGlobalRelease);
+    window.addEventListener("pagehide", handleGlobalRelease);
     window.addEventListener("pointerup", handleGlobalRelease);
     window.addEventListener("pointercancel", handleGlobalRelease);
     document.addEventListener("visibilitychange", handleVisibility);
 
     return () => {
       window.removeEventListener("blur", handleGlobalRelease);
+      window.removeEventListener("pagehide", handleGlobalRelease);
       window.removeEventListener("pointerup", handleGlobalRelease);
       window.removeEventListener("pointercancel", handleGlobalRelease);
       document.removeEventListener("visibilitychange", handleVisibility);

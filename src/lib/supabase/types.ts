@@ -379,6 +379,40 @@ export interface Database {
           participant_identity?: string | null;
         };
       };
+      verify_radio_host_revoke: {
+        Args: {
+          p_room_id: string;
+          p_target_user_id?: string | null;
+        };
+        Returns: {
+          authorized: boolean;
+          action: "kick_member" | "close_room";
+          room_id: string;
+          room_status: "active" | "closed";
+          participant_identity?: string;
+        };
+      };
+      verify_radio_self_leave_revocation: {
+        Args: {
+          p_room_id: string;
+        };
+        Returns: {
+          authorized: boolean;
+          room_id: string;
+          room_status: "active" | "closed";
+          participant_identity: string;
+        };
+      };
+      get_active_radio_roster: {
+        Args: {
+          p_room_id: string;
+        };
+        Returns: {
+          room_id: string;
+          room_status: "active" | "closed";
+          active_identities: string[];
+        };
+      };
     };
   };
 }

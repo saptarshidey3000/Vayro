@@ -96,7 +96,11 @@ VAYRO offers frictionless, zero-registration guest access for drivers:
    - Click **"New query"**.
    - Copy contents of [supabase/migrations/20261129000010_radio_speaking_floor.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000010_radio_speaking_floor.sql).
    - Paste into SQL Editor and click **"Run"**.
-13. Verify output confirms:
+13. **Run Migration 11 (Phase 08.1 Crew Radio Security & Revocation Audit Fixes):**
+   - Click **"New query"**.
+   - Copy contents of [supabase/migrations/20261129000011_radio_security_audit_fixes.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000011_radio_security_audit_fixes.sql).
+   - Paste into SQL Editor and click **"Run"**.
+14. Verify output confirms:
    - `rooms` and `room_members` tables created with indexes and constraints.
    - Non-recursive helper function `get_auth_user_room_ids()` applied to RLS policies.
    - Guard trigger `trg_guard_member_role_changes` declared as `SECURITY INVOKER` with dual verification (`current_user` check + transaction-scoped `vayro.trusted_context`).

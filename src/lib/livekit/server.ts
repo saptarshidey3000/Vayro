@@ -128,7 +128,7 @@ export async function mintConvoyRadioToken(input: MintRadioTokenInput): Promise<
   const config = getLiveKitServerConfig();
   const roomName = deriveLiveKitRoomName(input.roomId);
   const participantIdentity = deriveLiveKitIdentity(input.roomId, input.userId);
-  const ttlSeconds = Math.min(Math.max(input.ttlSeconds ?? 900, 60), 1800);
+  const ttlSeconds = Math.min(Math.max(input.ttlSeconds ?? 300, 60), 600);
   const expiresAt = Date.now() + ttlSeconds * 1000;
 
   const token = new AccessToken(config.apiKey, config.apiSecret, {
@@ -167,9 +167,14 @@ export function createLiveKitRoomService(config: LiveKitServerConfig): RoomServi
 }
 
 function isNotFoundLiveKitError(err: unknown): boolean {
+  const errObj = err as { status?: unknown; code?: unknown; message?: unknown } | null;
+  if (errObj?.status === 404 || errObj?.code === "not_found") {
+    return true;
+  }
   const msg = err instanceof Error ? err.message.toLowerCase() : "";
   return (
     msg.includes("not found") ||
+    msg.includes("not_found") ||
     msg.includes("404") ||
     msg.includes("does not exist") ||
     msg.includes("no such participant") ||
@@ -224,19 +229,84 @@ export async function setLiveKitSpeakerPermission(
   }
 }
 
+/**
+ * Revokes microphone publish permissions on LiveKit, or forcibly disconnects
+ * the participant if permission update fails (guaranteeing no active speaker
+ * remains stuck with `canPublish: true` on transient SFU errors).
+ */
+export async function revokeOrDisconnectLiveKitSpeaker(
+  roomName: string,
+  participantIdentity: string,
+  options?: { ignoreMissingParticipant?: boolean }
+): Promise<{ revoked: boolean; disconnectedFallback: boolean }> {
+  try {
+    await setLiveKitSpeakerPermission(roomName, participantIdentity, false, options);
+    return { revoked: true, disconnectedFallback: false };
+  } catch {
+    // Retry permission revocation once before escalating to forced participant disconnect
+    try {
+      await setLiveKitSpeakerPermission(roomName, participantIdentity, false, options);
+      return { revoked: true, disconnectedFallback: false };
+    } catch {
+      await disconnectLiveKitParticipant(roomName, participantIdentity);
+      return { revoked: true, disconnectedFallback: true };
+    }
+  }
+}
+
 export async function disconnectLiveKitParticipant(
   roomName: string,
   participantIdentity: string
 ): Promise<void> {
   const config = getLiveKitServerConfig();
   const roomService = createLiveKitRoomService(config);
+
+  // Best-effort immediate mute + permission lock before disconnect
+  await setLiveKitSpeakerPermission(roomName, participantIdentity, false, {
+    ignoreMissingParticipant: true,
+  }).catch(() => {});
+
+  const revokeTokenTs = BigInt(Math.floor(Date.now() / 1000) + 1);
   try {
-    await roomService.removeParticipant(roomName, participantIdentity);
+    await roomService.removeParticipant(roomName, participantIdentity, {
+      revokeTokenTs,
+    });
   } catch (err) {
     if (!isNotFoundLiveKitError(err)) {
       throw err;
     }
   }
+}
+
+export async function listLiveKitParticipantIdentities(roomName: string): Promise<string[]> {
+  const config = getLiveKitServerConfig();
+  const roomService = createLiveKitRoomService(config);
+  try {
+    const participants = await roomService.listParticipants(roomName);
+    return participants.map((p) => p.identity).filter(Boolean);
+  } catch (err) {
+    if (isNotFoundLiveKitError(err)) {
+      return [];
+    }
+    throw err;
+  }
+}
+
+export async function reconcileLiveKitParticipants(
+  roomName: string,
+  allowedIdentities: string[]
+): Promise<{ evictedIdentities: string[] }> {
+  const allowedSet = new Set(allowedIdentities);
+  const currentIdentities = await listLiveKitParticipantIdentities(roomName);
+  const unauthorized = currentIdentities.filter((id) => !allowedSet.has(id));
+
+  const evictedIdentities: string[] = [];
+  for (const identity of unauthorized) {
+    await disconnectLiveKitParticipant(roomName, identity);
+    evictedIdentities.push(identity);
+  }
+
+  return { evictedIdentities };
 }
 
 export async function closeLiveKitRoom(roomName: string): Promise<void> {

@@ -51,6 +51,7 @@ export function useLivekitRoom({
   roomId,
   roomCode,
   roomStatus,
+  members,
   currentMember,
   isRemoved = false,
   autoConnect = true,
@@ -75,10 +76,20 @@ export function useLivekitRoom({
   const connectSeqRef = React.useRef<number>(0);
   const onAccessRevokedRef = React.useRef(onAccessRevokedOrClosed);
   const establishConnectionRef = React.useRef<() => Promise<void>>(async () => {});
+  const membersCountRef = React.useRef<number>(members.length);
+  const prevMemberIdsRef = React.useRef<Set<string>>(new Set(members.map((m) => m.id)));
+  const lastReconcileAtRef = React.useRef<number>(0);
 
   React.useEffect(() => {
     onAccessRevokedRef.current = onAccessRevokedOrClosed;
   }, [onAccessRevokedOrClosed]);
+
+  const triggerServerReconcile = React.useCallback((targetRoomId: string) => {
+    const now = Date.now();
+    if (now - lastReconcileAtRef.current < 1500) return;
+    lastReconcileAtRef.current = now;
+    void radioService.reconcileRoom(targetRoomId);
+  }, []);
 
   const isAuthorized = Boolean(
     roomId && currentMember && !isRemoved && roomStatus !== "closed"
@@ -256,6 +267,10 @@ export function useLivekitRoom({
       room.on(lk.RoomEvent.ParticipantConnected, () => {
         if (connectSeqRef.current !== seq) return;
         syncParticipants();
+        const totalLiveKit = 1 + room.remoteParticipants.size;
+        if (totalLiveKit > membersCountRef.current) {
+          triggerServerReconcile(roomId);
+        }
       });
 
       room.on(lk.RoomEvent.ParticipantDisconnected, (participant: RemoteParticipant) => {
@@ -350,16 +365,24 @@ export function useLivekitRoom({
       setCanPlaybackAudio(room.canPlaybackAudio);
       syncParticipants();
 
-      // Refresh short-lived token 60s before expiry
-      const msUntilRefresh = Math.max(
-        30_000,
-        tokenPayload.expiresAt - Date.now() - 60_000
-      );
-      tokenRefreshTimerRef.current = setTimeout(() => {
-        if (connectSeqRef.current === seq) {
+      // Refresh short-lived token 60s before expiry without interrupting active PTT
+      const scheduleTokenRefresh = () => {
+        const msUntilRefresh = Math.max(
+          5_000,
+          tokenPayload.expiresAt - Date.now() - 60_000
+        );
+        tokenRefreshTimerRef.current = setTimeout(() => {
+          if (connectSeqRef.current !== seq) return;
+          const isSpeakingNow = Boolean(room.localParticipant?.isMicrophoneEnabled);
+          const timeLeftMs = tokenPayload.expiresAt - Date.now();
+          if (isSpeakingNow && timeLeftMs > 20_000) {
+            scheduleTokenRefresh();
+            return;
+          }
           void establishConnectionRef.current();
-        }
-      }, msUntilRefresh);
+        }, msUntilRefresh);
+      };
+      scheduleTokenRefresh();
     } catch (err) {
       if (connectSeqRef.current !== seq) return;
       teardownRoom();
@@ -389,7 +412,15 @@ export function useLivekitRoom({
         err instanceof Error ? err.message : "Unable to connect to Crew Radio."
       );
     }
-  }, [roomId, roomCode, isAuthorized, teardownRoom, clearAudioElements, refreshFloor]);
+  }, [
+    roomId,
+    roomCode,
+    isAuthorized,
+    teardownRoom,
+    clearAudioElements,
+    refreshFloor,
+    triggerServerReconcile,
+  ]);
 
   React.useEffect(() => {
     establishConnectionRef.current = establishConnection;
@@ -435,6 +466,26 @@ export function useLivekitRoom({
       });
     }
   }, [isAuthorized, connectRequested, establishConnection, teardownRoom]);
+
+  // Track active member drops so server reconciles LiveKit even if DB removal bypassed /api/radio/revoke
+  React.useEffect(() => {
+    membersCountRef.current = members.length;
+    const nextIds = new Set(members.map((m) => m.id));
+    const prevIds = prevMemberIdsRef.current;
+
+    let droppedMember = false;
+    for (const prevId of prevIds) {
+      if (!nextIds.has(prevId)) {
+        droppedMember = true;
+        break;
+      }
+    }
+    prevMemberIdsRef.current = nextIds;
+
+    if (droppedMember && roomId && isAuthorized && connectionStatus === "CONNECTED") {
+      triggerServerReconcile(roomId);
+    }
+  }, [members, roomId, isAuthorized, connectionStatus, triggerServerReconcile]);
 
   // Listen to Supabase auth sign-out to terminate radio cleanly
   React.useEffect(() => {

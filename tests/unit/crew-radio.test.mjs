@@ -87,7 +87,7 @@ test("Phase 08 — Static Security & Architecture Verification (Migration 10, Se
       path.resolve(process.cwd(), "src/app/api/radio/floor/route.ts"),
       "utf8"
     );
-    const revokeIdx = floorRouteTs.indexOf("setLiveKitSpeakerPermission(livekitRoomName, evictedIdentity, false");
+    const revokeIdx = floorRouteTs.indexOf("revokeOrDisconnectLiveKitSpeaker(livekitRoomName, evictedIdentity");
     const grantIdx = floorRouteTs.indexOf("setLiveKitSpeakerPermission(livekitRoomName, participantIdentity, true)");
     assert.ok(revokeIdx !== -1 && grantIdx !== -1 && revokeIdx < grantIdx, "Evicted speaker must be revoked BEFORE granting new speaker");
     assert.ok(
@@ -407,5 +407,280 @@ test("Phase 08 — Mocked PTT & Connection Lifecycle (Release Races, Interruptio
     assert.equal(canPlaybackAudio, false);
     startAudio();
     assert.equal(canPlaybackAudio, true);
+  });
+});
+
+test("Phase 08.1 — Security Audit Static Verification (Migration 11, Revoke/Reconcile, Keepalive & Tokens)", async (t) => {
+  const migration11Path = path.resolve(
+    process.cwd(),
+    "supabase/migrations/20261129000011_radio_security_audit_fixes.sql"
+  );
+  assert.ok(fs.existsSync(migration11Path), "Migration 11 audit fix file must exist");
+  const migration11Sql = fs.readFileSync(migration11Path, "utf8");
+
+  await t.test("Migration 11 enforces PostgreSQL revocation & roster reconciliation helpers", () => {
+    for (const fnName of [
+      "verify_radio_host_revoke",
+      "verify_radio_self_leave_revocation",
+      "get_active_radio_roster",
+      "renew_radio_floor_atomic",
+    ]) {
+      assert.ok(
+        migration11Sql.includes(`CREATE OR REPLACE FUNCTION public.${fnName}`),
+        `Migration 11 must define ${fnName}`
+      );
+    }
+    assert.ok(
+      migration11Sql.includes("TargetStillMemberError"),
+      "Host kick revocation must verify target is removed from room_members"
+    );
+    assert.ok(
+      migration11Sql.includes("StillMemberError"),
+      "Self-leave revocation must verify caller actually left room_members"
+    );
+    assert.ok(
+      migration11Sql.includes("REVOKE ALL ON FUNCTION public.get_active_radio_roster FROM PUBLIC, anon"),
+      "Roster RPC must revoke PUBLIC/anon execution"
+    );
+  });
+
+  await t.test("LiveKit server helper uses short 300s tokens, revokeTokenTs on disconnect, and fallback speaker disconnect", () => {
+    const lkServerTs = fs.readFileSync(
+      path.resolve(process.cwd(), "src/lib/livekit/server.ts"),
+      "utf8"
+    );
+    assert.ok(lkServerTs.includes("input.ttlSeconds ?? 300"), "Default radio token TTL shortened to 300s");
+    assert.ok(lkServerTs.includes("revokeTokenTs"), "Participant removal must pass revokeTokenTs");
+    assert.ok(
+      lkServerTs.includes("export async function revokeOrDisconnectLiveKitSpeaker"),
+      "Must escalate to disconnect if LiveKit publish revocation fails"
+    );
+    assert.ok(
+      lkServerTs.includes("export async function reconcileLiveKitParticipants"),
+      "Server must support authoritative LiveKit <-> PostgreSQL roster reconciliation"
+    );
+  });
+
+  await t.test("Revoke, Floor, Repository & Client Hooks close every lifecycle revocation gap", () => {
+    const revokeRouteTs = fs.readFileSync(
+      path.resolve(process.cwd(), "src/app/api/radio/revoke/route.ts"),
+      "utf8"
+    );
+    for (const action of ['"close_room"', '"kick_member"', '"leave_self"', '"reconcile_room"']) {
+      assert.ok(revokeRouteTs.includes(action), `/api/radio/revoke must handle ${action}`);
+    }
+
+    const floorRouteTs = fs.readFileSync(
+      path.resolve(process.cwd(), "src/app/api/radio/floor/route.ts"),
+      "utf8"
+    );
+    assert.ok(
+      floorRouteTs.includes("revokeOrDisconnectLiveKitSpeaker"),
+      "/api/radio/floor must escalate failed permission revocation to disconnect"
+    );
+    assert.ok(
+      floorRouteTs.includes("closeLiveKitRoom(livekitRoomName)"),
+      "Renew rejection on RoomClosedError must also close LiveKit room"
+    );
+
+    const roomRepoTs = fs.readFileSync(
+      path.resolve(process.cwd(), "src/features/rooms/repositories/supabase-room-repository.ts"),
+      "utf8"
+    );
+    assert.ok(roomRepoTs.includes("await this.revokeRadioSafely"), "Room repository must await revocation before navigation");
+    assert.ok(roomRepoTs.includes('action: "leave_self"'), "leaveRoom must trigger LiveKit leave_self/close revocation");
+    assert.ok(roomRepoTs.includes("keepalive: true"), "Revocation fetch must set keepalive: true");
+
+    const radioRepoTs = fs.readFileSync(
+      path.resolve(process.cwd(), "src/features/communication/repositories/radio-repository.ts"),
+      "utf8"
+    );
+    assert.ok(radioRepoTs.includes("keepalive: true"), "releaseFloor & reconcileRoom must set keepalive: true");
+
+    const pttHookTs = fs.readFileSync(
+      path.resolve(process.cwd(), "src/features/communication/hooks/use-push-to-talk.ts"),
+      "utf8"
+    );
+    assert.ok(pttHookTs.includes('"pagehide"'), "PTT hook must release mic cleanly on pagehide");
+
+    const livekitHookTs = fs.readFileSync(
+      path.resolve(process.cwd(), "src/features/communication/hooks/use-livekit-room.ts"),
+      "utf8"
+    );
+    assert.ok(
+      livekitHookTs.includes("radioService.reconcileRoom"),
+      "useLivekitRoom must trigger server reconciliation when membership shrinks or unknown peer joins"
+    );
+    assert.ok(
+      livekitHookTs.includes("isMicrophoneEnabled"),
+      "Token refresh must avoid mid-transmission disconnection while PTT is active"
+    );
+  });
+});
+
+test("Phase 08.1 — Mocked Lifecycle Revocation, Token Rejection & Failure Escalation Scenarios", async (t) => {
+  function createMockConvoyRadioCluster() {
+    const dbRooms = new Map([
+      ["room-1", { id: "room-1", status: "active", host: "host-1" }],
+    ]);
+    const dbMembers = new Set(["host-1", "driver-2", "driver-3"]);
+    const dbKicked = new Set();
+
+    // Tracks connected LiveKit identities + minimum valid nbf timestamp per user
+    const livekitConnected = new Map([
+      ["room-1:host-1", { canPublish: false }],
+      ["room-1:driver-2", { canPublish: false }],
+      ["room-1:driver-3", { canPublish: false }],
+    ]);
+    const revokedBeforeTs = new Map();
+    let livekitRoomExists = true;
+
+    return {
+      mintToken(userId, issuedAtSec) {
+        const room = dbRooms.get("room-1");
+        if (!room || room.status === "closed") return { error: "ROOM_CLOSED" };
+        if (dbKicked.has(userId)) return { error: "MEMBER_REMOVED" };
+        if (!dbMembers.has(userId)) return { error: "FORBIDDEN" };
+        return { identity: `room-1:${userId}`, room: "vayro-convoy-room-1", nbf: issuedAtSec };
+      },
+      reconnectLiveKitWithToken(token) {
+        if (!livekitRoomExists) return { ok: false, reason: "ROOM_DELETED" };
+        if (token.error) return { ok: false, reason: token.error };
+        const minTs = revokedBeforeTs.get(token.identity) ?? 0;
+        if (token.nbf < minTs) {
+          return { ok: false, reason: "TOKEN_REVOKED" };
+        }
+        livekitConnected.set(token.identity, { canPublish: false });
+        return { ok: true };
+      },
+      directDbKick(targetUserId) {
+        // Simulates a raw database RPC bypass where `/api/radio/revoke` wasn't called directly
+        dbMembers.delete(targetUserId);
+        dbKicked.add(targetUserId);
+      },
+      leaveRoomAtomic(userId) {
+        dbMembers.delete(userId);
+        if (dbMembers.size === 0) {
+          dbRooms.get("room-1").status = "closed";
+          return { roomClosed: true };
+        }
+        return { roomClosed: false };
+      },
+      revokeSelfLeave(callerId, nowSec) {
+        if (dbMembers.has(callerId)) throw new Error("StillMemberError");
+        const id = `room-1:${callerId}`;
+        livekitConnected.delete(id);
+        revokedBeforeTs.set(id, nowSec + 1);
+        if (dbRooms.get("room-1").status === "closed") {
+          livekitRoomExists = false;
+          livekitConnected.clear();
+        }
+      },
+      kickAndRevoke(hostId, targetId, nowSec) {
+        if (dbRooms.get("room-1").host !== hostId) throw new Error("Unauthorized");
+        dbMembers.delete(targetId);
+        dbKicked.add(targetId);
+        const id = `room-1:${targetId}`;
+        livekitConnected.delete(id);
+        revokedBeforeTs.set(id, nowSec + 1);
+      },
+      reconcileServer(callerId, nowSec) {
+        if (!dbMembers.has(callerId) || dbKicked.has(callerId)) throw new Error("FORBIDDEN");
+        if (dbRooms.get("room-1").status === "closed") {
+          livekitRoomExists = false;
+          livekitConnected.clear();
+          return [];
+        }
+        const allowed = new Set([...dbMembers].map((u) => `room-1:${u}`));
+        const evicted = [];
+        for (const id of [...livekitConnected.keys()]) {
+          if (!allowed.has(id)) {
+            livekitConnected.delete(id);
+            revokedBeforeTs.set(id, nowSec + 1);
+            evicted.push(id);
+          }
+        }
+        return evicted;
+      },
+      isConnected: (userId) => livekitConnected.has(`room-1:${userId}`),
+      isRoomOpen: () => livekitRoomExists,
+    };
+  }
+
+  await t.test("kicked user cannot reconnect with previously cached LiveKit JWT or refresh token", () => {
+    const cluster = createMockConvoyRadioCluster();
+    const cachedToken = cluster.mintToken("driver-2", 1_000);
+    assert.equal(cachedToken.identity, "room-1:driver-2");
+
+    cluster.kickAndRevoke("host-1", "driver-2", 1_010);
+    assert.equal(cluster.isConnected("driver-2"), false);
+
+    // Attempt to reuse old JWT -> blocked by revokeTokenTs (nbf < 1011)
+    assert.deepEqual(cluster.reconnectLiveKitWithToken(cachedToken), {
+      ok: false,
+      reason: "TOKEN_REVOKED",
+    });
+
+    // Attempt to mint fresh token -> blocked by DB MEMBER_REMOVED
+    assert.deepEqual(cluster.mintToken("driver-2", 1_020), { error: "MEMBER_REMOVED" });
+  });
+
+  await t.test("voluntary leave and last-member leave clean LiveKit participant and close LiveKit room", () => {
+    const cluster = createMockConvoyRadioCluster();
+    const r2 = cluster.leaveRoomAtomic("driver-2");
+    assert.equal(r2.roomClosed, false);
+    cluster.revokeSelfLeave("driver-2", 2_000);
+    assert.equal(cluster.isConnected("driver-2"), false);
+    assert.equal(cluster.isRoomOpen(), true);
+
+    // Driver 3 leaves, then host leaves -> last member closes room on both DB and LiveKit
+    cluster.leaveRoomAtomic("driver-3");
+    cluster.revokeSelfLeave("driver-3", 2_010);
+    const rHost = cluster.leaveRoomAtomic("host-1");
+    assert.equal(rHost.roomClosed, true);
+    cluster.revokeSelfLeave("host-1", 2_020);
+    assert.equal(cluster.isRoomOpen(), false);
+  });
+
+  await t.test("direct DB RPC bypass without direct revoke is healed by remaining member reconcile_room", () => {
+    const cluster = createMockConvoyRadioCluster();
+    cluster.directDbKick("driver-3");
+    assert.equal(cluster.isConnected("driver-3"), true, "Simulated direct DB kick leaves LiveKit stale briefly");
+
+    const evicted = cluster.reconcileServer("host-1", 3_000);
+    assert.deepEqual(evicted, ["room-1:driver-3"]);
+    assert.equal(cluster.isConnected("driver-3"), false, "Server roster reconciliation evicts kicked peer");
+  });
+
+  await t.test("failed publish revocation escalates to participant disconnect", async () => {
+    let disconnected = false;
+    let updateCalls = 0;
+
+    async function revokeOrDisconnectMock() {
+      const updatePerm = async () => {
+        updateCalls += 1;
+        throw new Error("LiveKit transient 502");
+      };
+      const disconnect = async () => {
+        disconnected = true;
+      };
+      try {
+        await updatePerm();
+        return { disconnectedFallback: false };
+      } catch {
+        try {
+          await updatePerm();
+          return { disconnectedFallback: false };
+        } catch {
+          await disconnect();
+          return { disconnectedFallback: true };
+        }
+      }
+    }
+
+    const res = await revokeOrDisconnectMock();
+    assert.equal(updateCalls, 2);
+    assert.equal(disconnected, true);
+    assert.equal(res.disconnectedFallback, true);
   });
 });

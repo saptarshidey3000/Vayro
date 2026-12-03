@@ -3,10 +3,13 @@ import { authenticateRouteRequest } from "@/lib/supabase/route-auth";
 import { SupabaseConfigurationError } from "@/lib/supabase/client";
 import {
   assertValidUuid,
+  closeLiveKitRoom,
   deriveLiveKitIdentity,
   deriveLiveKitRoomName,
+  disconnectLiveKitParticipant,
   getLiveKitServerConfig,
   LiveKitConfigurationError,
+  revokeOrDisconnectLiveKitSpeaker,
   setLiveKitSpeakerPermission,
 } from "@/lib/livekit/server";
 
@@ -122,8 +125,9 @@ export async function POST(request: Request) {
 
       try {
         // 1. Revoke any expired prior owner's LiveKit publishing permission BEFORE enabling new speaker
+        // Escalates to forced disconnect if LiveKit permission update fails.
         if (evictedIdentity && evictedIdentity !== participantIdentity) {
-          await setLiveKitSpeakerPermission(livekitRoomName, evictedIdentity, false, {
+          await revokeOrDisconnectLiveKitSpeaker(livekitRoomName, evictedIdentity, {
             ignoreMissingParticipant: true,
           });
         }
@@ -184,17 +188,27 @@ export async function POST(request: Request) {
       );
 
       if (rpcError || !result) {
-        await setLiveKitSpeakerPermission(livekitRoomName, participantIdentity, false, {
-          ignoreMissingParticipant: true,
-        }).catch(() => {});
+        const msg = rpcError?.message || "Failed to renew lease.";
+        if (msg.includes("RoomClosedError")) {
+          await closeLiveKitRoom(livekitRoomName).catch(() => {});
+        } else if (
+          msg.includes("UnauthorizedRadioActionError") ||
+          msg.includes("MemberRemovedError")
+        ) {
+          await disconnectLiveKitParticipant(livekitRoomName, participantIdentity).catch(() => {});
+        } else {
+          await revokeOrDisconnectLiveKitSpeaker(livekitRoomName, participantIdentity, {
+            ignoreMissingParticipant: true,
+          }).catch(() => {});
+        }
         return NextResponse.json(
-          { renewed: false, error: rpcError?.message || "Failed to renew lease.", code: "FORBIDDEN" },
+          { renewed: false, error: msg, code: "FORBIDDEN" },
           { status: 403 }
         );
       }
 
       if (!result.renewed) {
-        await setLiveKitSpeakerPermission(livekitRoomName, participantIdentity, false, {
+        await revokeOrDisconnectLiveKitSpeaker(livekitRoomName, participantIdentity, {
           ignoreMissingParticipant: true,
         }).catch(() => {});
         return NextResponse.json(
@@ -221,21 +235,31 @@ export async function POST(request: Request) {
 
     if (releaseError) {
       const msg = releaseError.message;
+      // Only revoke the caller's own LiveKit publish permission; never disturb an active peer's floor
+      await setLiveKitSpeakerPermission(livekitRoomName, participantIdentity, false, {
+        ignoreMissingParticipant: true,
+      }).catch(() => {});
       if (msg.includes("UnauthorizedRadioActionError")) {
         return NextResponse.json({ error: msg, code: "FORBIDDEN" }, { status: 403 });
       }
       return NextResponse.json({ error: msg, code: "RPC_ERROR" }, { status: 500 });
     }
 
+    let livekitRevoked = true;
     if (releaseRes?.released) {
       const identityToRevoke = releaseRes.participant_identity || participantIdentity;
-      await setLiveKitSpeakerPermission(livekitRoomName, identityToRevoke, false, {
-        ignoreMissingParticipant: true,
-      }).catch(() => {});
+      try {
+        await revokeOrDisconnectLiveKitSpeaker(livekitRoomName, identityToRevoke, {
+          ignoreMissingParticipant: true,
+        });
+      } catch {
+        livekitRevoked = false;
+      }
     }
 
     return NextResponse.json({
       released: Boolean(releaseRes?.released),
+      livekitRevoked,
       reason: releaseRes?.reason || null,
     });
   } catch (err) {

@@ -8,14 +8,20 @@ import {
   deriveLiveKitRoomName,
   disconnectLiveKitParticipant,
   LiveKitConfigurationError,
+  reconcileLiveKitParticipants,
 } from "@/lib/livekit/server";
 
 /**
- * Trusted host-triggered LiveKit revocation endpoint:
- * - `kick_member`: verifies caller is room host and target is no longer an active
- *   member of `room_members`, then disconnects the target from LiveKit.
- * - `close_room`: verifies caller is room host and room is `closed`, then deletes
+ * Trusted server-side LiveKit revocation & reconciliation endpoint:
+ * - `kick_member`: verifies host + target removal in PostgreSQL, then disconnects
+ *   the target participant and revokes prior tokens.
+ * - `close_room`: verifies host + closed room status in PostgreSQL, then deletes
  *   the LiveKit room so all participants disconnect immediately.
+ * - `leave_self`: verifies caller is no longer an active member, disconnects their
+ *   own LiveKit participant, and deletes the LiveKit room if the last member closed it.
+ * - `reconcile_room`: verifies caller is an active member (or room is closed) and
+ *   evicts any stale LiveKit participants whose identities are no longer in PostgreSQL
+ *   (covers direct DB RPCs, missed client calls, or tab closures).
  */
 export async function POST(request: Request) {
   try {
@@ -49,31 +55,18 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid roomId format.", code: "BAD_REQUEST" }, { status: 400 });
     }
 
-    const { data: room, error: roomError } = await auth.supabase
-      .from("rooms")
-      .select("id, status, host_user_id")
-      .eq("id", roomId)
-      .maybeSingle();
-
-    if (roomError || !room) {
-      return NextResponse.json({ error: "Room not found or unauthorized.", code: "FORBIDDEN" }, { status: 403 });
-    }
-
-    if (room.host_user_id !== auth.user.id) {
-      return NextResponse.json(
-        { error: "Only the convoy host may revoke LiveKit access.", code: "FORBIDDEN" },
-        { status: 403 }
-      );
-    }
-
     const livekitRoomName = deriveLiveKitRoomName(roomId);
 
     if (body.action === "close_room") {
-      if (room.status !== "closed") {
-        return NextResponse.json(
-          { error: "Room must be closed before closing Crew Radio.", code: "CONFLICT" },
-          { status: 409 }
-        );
+      const { error: rpcError } = await auth.supabase.rpc("verify_radio_host_revoke", {
+        p_room_id: roomId,
+        p_target_user_id: null,
+      });
+
+      if (rpcError) {
+        const msg = rpcError.message;
+        const status = msg.includes("RoomStillActiveError") ? 409 : 403;
+        return NextResponse.json({ error: msg, code: "FORBIDDEN" }, { status });
       }
 
       try {
@@ -106,19 +99,15 @@ export async function POST(request: Request) {
         );
       }
 
-      // Confirm target user is no longer an active member before disconnecting
-      const { data: stillMember } = await auth.supabase
-        .from("room_members")
-        .select("id")
-        .eq("room_id", roomId)
-        .eq("user_id", targetUserId)
-        .maybeSingle();
+      const { error: rpcError } = await auth.supabase.rpc("verify_radio_host_revoke", {
+        p_room_id: roomId,
+        p_target_user_id: targetUserId,
+      });
 
-      if (stillMember) {
-        return NextResponse.json(
-          { error: "Target user is still an active room member.", code: "CONFLICT" },
-          { status: 409 }
-        );
+      if (rpcError) {
+        const msg = rpcError.message;
+        const status = msg.includes("TargetStillMemberError") ? 409 : 403;
+        return NextResponse.json({ error: msg, code: "FORBIDDEN" }, { status });
       }
 
       const targetIdentity = deriveLiveKitIdentity(roomId, targetUserId);
@@ -135,7 +124,87 @@ export async function POST(request: Request) {
       return NextResponse.json({ revoked: true, scope: "participant" });
     }
 
-    return NextResponse.json({ error: "Unsupported revocation action.", code: "BAD_REQUEST" }, { status: 400 });
+    if (body.action === "leave_self") {
+      const { data: leaveCheck, error: rpcError } = await auth.supabase.rpc(
+        "verify_radio_self_leave_revocation",
+        { p_room_id: roomId }
+      );
+
+      if (rpcError || !leaveCheck) {
+        const msg = rpcError?.message || "Self revocation unauthorized.";
+        const status = msg.includes("StillMemberError") ? 409 : 403;
+        return NextResponse.json({ error: msg, code: "FORBIDDEN" }, { status });
+      }
+
+      const selfIdentity =
+        leaveCheck.participant_identity || deriveLiveKitIdentity(roomId, auth.user.id);
+
+      try {
+        await disconnectLiveKitParticipant(livekitRoomName, selfIdentity);
+        if (leaveCheck.room_status === "closed") {
+          await closeLiveKitRoom(livekitRoomName);
+        }
+      } catch (err) {
+        if (err instanceof LiveKitConfigurationError) {
+          return NextResponse.json({ revoked: false, skipped: "livekit_not_configured" });
+        }
+        throw err;
+      }
+
+      return NextResponse.json({
+        revoked: true,
+        scope: leaveCheck.room_status === "closed" ? "room" : "self",
+      });
+    }
+
+    if (body.action === "reconcile_room") {
+      const { data: roster, error: rpcError } = await auth.supabase.rpc(
+        "get_active_radio_roster",
+        { p_room_id: roomId }
+      );
+
+      if (rpcError || !roster) {
+        return NextResponse.json(
+          { error: rpcError?.message || "Unauthorized roster reconciliation.", code: "FORBIDDEN" },
+          { status: 403 }
+        );
+      }
+
+      try {
+        if (roster.room_status === "closed") {
+          await closeLiveKitRoom(livekitRoomName);
+          return NextResponse.json({
+            revoked: true,
+            scope: "room_closed",
+            evictedIdentities: [],
+          });
+        }
+
+        const allowedIdentities = Array.isArray(roster.active_identities)
+          ? roster.active_identities
+          : [];
+        const { evictedIdentities } = await reconcileLiveKitParticipants(
+          livekitRoomName,
+          allowedIdentities
+        );
+
+        return NextResponse.json({
+          revoked: evictedIdentities.length > 0,
+          scope: "reconcile",
+          evictedIdentities,
+        });
+      } catch (err) {
+        if (err instanceof LiveKitConfigurationError) {
+          return NextResponse.json({ revoked: false, skipped: "livekit_not_configured" });
+        }
+        throw err;
+      }
+    }
+
+    return NextResponse.json(
+      { error: "Unsupported revocation action.", code: "BAD_REQUEST" },
+      { status: 400 }
+    );
   } catch (err) {
     if (err instanceof SupabaseConfigurationError) {
       return NextResponse.json(

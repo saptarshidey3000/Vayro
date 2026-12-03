@@ -1,25 +1,26 @@
 # VAYRO — Crew Radio: LiveKit Push-to-Talk (Phase 08)
 
 > **Product:** VAYRO — MOVE AS ONE.  
-> **Phase:** 08 of 12 — Crew Radio (WebRTC Half-Duplex Push-to-Talk)  
+> **Phase:** 08 / 08.1 of 12 — Crew Radio (WebRTC Half-Duplex Push-to-Talk & Revocation Hardening)  
 > **Stack:** LiveKit (`livekit-client`, `livekit-server-sdk`), Supabase PostgreSQL (`radio_floor_leases`), RLS-Gated Realtime, Next.js Route Handlers
 
 ---
 
 ## 1. Architecture Overview
 
-Phase 08 delivers live, audio-only convoy walkie-talkie communication via `/room/[code]/radio` and an in-map quick drawer on `/room/[code]/map`:
+Phase 08 delivers live, audio-only convoy walkie-talkie communication on `/room/[code]/map` (floating map bar + inline PTT) and `/room/[code]/radio`, hardened by the Phase 08.1 Security & Lifecycle Audit:
 
 1. **Client (`src/features/communication/`):**
-   - `useLivekitRoom`: Manages the LiveKit `Room` connection, audio-only track playback, autoplay unlock (`room.startAudio()`), token refresh, and automatic teardown on disconnect, member removal, room closure, or sign-out.
-   - `usePushToTalk`: Coordinates microphone permission consent, authoritative floor acquisition, 15s lease heartbeat renewal, Web Audio chirp feedback, haptic buzz, and safe interruption release (`pointerup`, `pointercancel`, `blur`, `visibilitychange`, unmount).
+   - `useLivekitRoom`: Manages the LiveKit `Room` connection, audio-only track playback, autoplay unlock (`room.startAudio()`), 5-minute token refresh (without cutting off active speech mid-transmission), server roster reconciliation triggers on member drop/unexpected peer connect, and automatic teardown on disconnect, member removal, room closure, or sign-out.
+   - `usePushToTalk`: Coordinates microphone permission consent, authoritative floor acquisition, 15s lease heartbeat renewal, Web Audio chirp feedback, haptic buzz, and safe `keepalive: true` release on `pointerup`, `pointercancel`, `blur`, `pagehide`, `visibilitychange`, and unmount.
    - UI components: `CrewRadio`, `CrewRadioView`, `PushToTalkButton`, `RadioStatus`, `ActiveSpeaker`, `RadioParticipantList`.
 2. **Trusted Next.js Backend (`src/app/api/radio/` & `src/lib/livekit/server.ts`):**
-   - `POST /api/radio/token`: Authenticates the Supabase user (Bearer JWT or SSR cookies using the anon key—never bypassing RLS), verifies active room membership via `verify_convoy_radio_access`, and mints a 15-minute LiveKit JWT with `canPublish: false`.
-   - `POST /api/radio/floor`: Executes atomic floor acquisition/renewal/release (`acquire_radio_floor_atomic`, `renew_radio_floor_atomic`, `release_radio_floor_atomic`) and dynamically toggles `TrackSource.MICROPHONE` publishing permission on the LiveKit SFU via `RoomServiceClient.updateParticipant`.
-   - `POST /api/radio/revoke`: Allows the verified room host to disconnect removed members or close the LiveKit room immediately upon convoy closure.
-3. **Database Authoritative Floor (`supabase/migrations/20261129000010_radio_speaking_floor.sql`):**
+   - `POST /api/radio/token`: Authenticates the Supabase user (Bearer JWT or SSR cookies using the anon key—never bypassing RLS), verifies active room membership via `verify_convoy_radio_access`, and mints a short-lived 5-minute (`300s`) LiveKit JWT with `canPublish: false`.
+   - `POST /api/radio/floor`: Executes atomic floor acquisition/renewal/release (`acquire_radio_floor_atomic`, `renew_radio_floor_atomic`, `release_radio_floor_atomic`), revokes or forcibly disconnects evicted/expired speakers (`revokeOrDisconnectLiveKitSpeaker`), enforces disconnect/close on failed renewal auth checks, and dynamically toggles `TrackSource.MICROPHONE` publishing permission on LiveKit.
+   - `POST /api/radio/revoke`: PostgreSQL-verified revocation & drift reconciliation supporting `kick_member` (with `revokeTokenTs`), `close_room`, `leave_self` (including last-member room closure), and `reconcile_room` (`listParticipants` diffed against authoritative PostgreSQL `room_members`).
+3. **Database Authoritative Floor (`supabase/migrations/20261129000010_radio_speaking_floor.sql` & `20261129000011_radio_security_audit_fixes.sql`):**
    - `public.radio_floor_leases` stores a single floor row per room (`room_id` primary key) and uses `FOR SHARE` on `public.rooms` + `FOR UPDATE` on `radio_floor_leases` so concurrent requests cannot yield two simultaneous owners.
+   - Migration 11 adds `verify_radio_host_revoke`, `verify_radio_self_leave_revocation`, `get_active_radio_roster`, and kicked-user checks in `renew_radio_floor_atomic`.
 
 ---
 
@@ -37,7 +38,7 @@ LIVEKIT_API_SECRET=your-livekit-api-secret
 1. Create a free LiveKit Cloud project at [https://livekit.io](https://livekit.io) (or deploy an open-source LiveKit server).
 2. Generate an API Key and API Secret in your project settings.
 3. Paste `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET` into `.env.local` and restart Next.js.
-4. Apply Migration 10 (`20261129000010_radio_speaking_floor.sql`) in Supabase SQL Editor.
+4. Apply Migrations 10 & 11 (`20261129000010_radio_speaking_floor.sql`, `20261129000011_radio_security_audit_fixes.sql`) in Supabase SQL Editor.
 
 > [!NOTE]
 > **Service Limits & Cost:** VAYRO sends audio only (zero video, zero egress/recording), keeping bandwidth low. Check your LiveKit provider's current free-tier participant-minute and concurrent-connection quotas before running large convoys. When credentials are missing, VAYRO displays an explicit configuration-required card without crashing or simulating audio.
@@ -87,4 +88,12 @@ LIVEKIT_API_SECRET=your-livekit-api-secret
    - Device A releases PTT -> status returns to `IDLE` (`CHANNEL CLEAR`), microphone LED turns off.
    - Device B immediately holds PTT and speaks -> Device A hears Device B cleanly.
 4. **Member Removal & Room Closure:**
-   - Host removes Device B or closes the convoy -> Device B's LiveKit room disconnects, floor clears immediately, and Device B cannot request new radio tokens or floor leases.
+   - Host removes Device B or closes the convoy -> Device B's LiveKit room disconnects with `revokeTokenTs`, floor clears immediately, and Device B cannot request new radio tokens or floor leases.
+
+---
+
+## 6. Hardening & Lifecycle Revocation Notes (Phase 08.1)
+
+- Removed or departing members are disconnected from LiveKit with `revokeTokenTs` via `POST /api/radio/revoke` (`kick_member`, `leave_self`, `close_room`), awaited with `keepalive: true` in `SupabaseRoomRepository` before page navigation.
+- Direct database RPC removals that bypass the frontend repository are reconciled automatically by remaining active peers invoking `POST /api/radio/revoke` (`action: "reconcile_room"`), which diffs `RoomServiceClient.listParticipants` against PostgreSQL `room_members`.
+- Remaining architectural limitation: PostgreSQL triggers cannot make outbound authenticated HTTP calls to LiveKit directly without external webhook/Edge Function credentials; if all members vanish or a room closes via a raw out-of-band SQL call when no peer tab is open, cached LiveKit JWTs expire naturally within `300s` (5 minutes).

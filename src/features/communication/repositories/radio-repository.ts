@@ -57,6 +57,7 @@ export interface IRadioRepository {
   acquireFloor(roomId: string): Promise<FloorAcquireResult>;
   renewFloor(roomId: string, leaseId: string): Promise<{ renewed: boolean; expiresAt?: string | null }>;
   releaseFloor(roomId: string, leaseId?: string | null): Promise<void>;
+  reconcileRoom(roomId: string): Promise<void>;
   getFloorState(roomId: string): Promise<RadioFloorState | null>;
   subscribeFloorChanges(
     roomId: string,
@@ -198,6 +199,7 @@ export class ApiRadioRepository implements IRadioRepository {
     const headers = await getBearerHeaders();
     const response = await fetch("/api/radio/floor", {
       method: "POST",
+      keepalive: true,
       headers,
       body: JSON.stringify({
         action: "release",
@@ -210,6 +212,19 @@ export class ApiRadioRepository implements IRadioRepository {
       const data = (await response.json().catch(() => ({}))) as { error?: string };
       throw new Error(data.error || "Failed to release speaking channel.");
     }
+  }
+
+  async reconcileRoom(roomId: string): Promise<void> {
+    const headers = await getBearerHeaders();
+    await fetch("/api/radio/revoke", {
+      method: "POST",
+      keepalive: true,
+      headers,
+      body: JSON.stringify({
+        action: "reconcile_room",
+        roomId,
+      }),
+    }).catch(() => {});
   }
 
   async getFloorState(roomId: string): Promise<RadioFloorState | null> {
