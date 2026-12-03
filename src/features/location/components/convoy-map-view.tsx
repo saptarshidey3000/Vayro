@@ -20,12 +20,14 @@ import {
   formatDistance,
   formatSpeed,
 } from "../utils/geo";
-import { resolveMapStyle } from "../config/location-config";
+import { resolveMapStyle, clearCachedRoomViewport } from "../config/location-config";
+import { CrewRadio } from "@/features/communication/components/crew-radio";
 import {
   ArrowLeft,
   CheckCircle2,
   Gauge,
   Navigation,
+  Radio,
   RotateCw,
   ShieldAlert,
   Square,
@@ -74,6 +76,9 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
     members,
     currentMember,
     isRemoved,
+    onRoomAccessRevokedOrClosed: () => {
+      void refresh();
+    },
   });
 
   const [selectedMemberId, setSelectedMemberId] = React.useState<string | null>(null);
@@ -82,6 +87,7 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
     nonce: number;
   } | null>(null);
   const [showConsentModal, setShowConsentModal] = React.useState<boolean>(false);
+  const [showRadioDrawer, setShowRadioDrawer] = React.useState<boolean>(false);
 
   React.useEffect(() => {
     hydrate();
@@ -128,11 +134,22 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
     }
   }, [isHydrated, activeProfile, router]);
 
-  // Clear selected member if they leave or stop sharing
+  // Purge cached room viewport coordinates upon removal or room closure
+  React.useEffect(() => {
+    if (isRemoved || room?.status === "closed") {
+      clearCachedRoomViewport(code);
+    }
+  }, [isRemoved, room?.status, code]);
+
+  // Clear selected member automatically if they leave, are removed, or stop sharing
   const activeSelectedMember = React.useMemo(() => {
     if (!selectedMemberId) return null;
-    return members.find((m) => m.id === selectedMemberId) || null;
-  }, [members, selectedMemberId]);
+    const member = members.find((m) => m.id === selectedMemberId);
+    if (!member) return null;
+    const loc = locationsByMemberId[member.id];
+    if (!loc || !loc.isSharing) return null;
+    return member;
+  }, [members, locationsByMemberId, selectedMemberId]);
 
   const isCurrentlySharing =
     permissionState === "SHARING" ||
@@ -305,7 +322,7 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
           locationsByMemberId={locationsByMemberId}
           currentMemberId={currentMember.id}
           myLocation={myLocation}
-          selectedMemberId={selectedMemberId}
+          selectedMemberId={activeSelectedMember?.id ?? null}
           focusRequest={focusRequest}
           nowMs={nowMs}
           onSelectMember={setSelectedMemberId}
@@ -397,7 +414,7 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
                 const loc = locationsByMemberId[m.id];
                 const isSharingMember = Boolean(loc?.isSharing);
                 const isSelf = m.id === currentMember.id;
-                const isSelected = m.id === selectedMemberId;
+                const isSelected = m.id === activeSelectedMember?.id;
                 const dist =
                   !isSelf &&
                   myLocation &&
@@ -416,15 +433,19 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
                   <button
                     key={m.id}
                     type="button"
+                    disabled={!isSharingMember}
                     onClick={() => {
-                      const nextId = selectedMemberId === m.id ? null : m.id;
+                      if (!isSharingMember) return;
+                      const nextId = activeSelectedMember?.id === m.id ? null : m.id;
                       setSelectedMemberId(nextId);
-                      if (nextId && isSharingMember) {
+                      if (nextId) {
                         setFocusRequest({ memberId: m.id, nonce: Date.now() });
                       }
                     }}
                     className={`min-h-[44px] shrink-0 inline-flex items-center gap-2 px-3 rounded-2xl border text-xs font-mono transition-colors ${
-                      isSelected
+                      !isSharingMember
+                        ? "border-border/60 bg-surface-elevated/45 text-muted-foreground/70 cursor-not-allowed"
+                        : isSelected
                         ? "border-primary bg-primary/15 text-foreground"
                         : "border-border bg-surface-elevated/80 text-muted-foreground hover:text-foreground"
                     }`}
@@ -490,6 +511,18 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
               >
                 <RotateCw className="h-4 w-4" />
               </Button>
+
+              <Button
+                type="button"
+                variant={showRadioDrawer ? "default" : "outline"}
+                size="icon"
+                className="h-11 w-11 rounded-2xl shrink-0"
+                onClick={() => setShowRadioDrawer((v) => !v)}
+                title="Toggle Crew Radio Push-to-Talk"
+                aria-label="Toggle Crew Radio"
+              >
+                <Radio className="h-4 w-4" />
+              </Button>
             </div>
 
             <Button
@@ -511,6 +544,29 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
           </div>
         </div>
       </section>
+
+      {/* Crew Radio Overlay Drawer */}
+      {showRadioDrawer && (
+        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center p-2.5 sm:p-4 bg-background/70 backdrop-blur-sm">
+          <Card className="w-full max-w-md max-h-[88dvh] overflow-y-auto p-4 border-border bg-surface/95 backdrop-blur-xl rounded-3xl shadow-2xl">
+            <CrewRadio
+              roomId={room.id}
+              roomCode={room.code}
+              roomName={room.name}
+              roomStatus={room.status}
+              members={members}
+              currentMember={currentMember}
+              isRemoved={isRemoved}
+              compact
+              onAccessRevokedOrClosed={() => {
+                setShowRadioDrawer(false);
+                void refresh();
+              }}
+              onClose={() => setShowRadioDrawer(false)}
+            />
+          </Card>
+        </div>
+      )}
 
       {/* Explicit Consent Modal */}
       {showConsentModal && (

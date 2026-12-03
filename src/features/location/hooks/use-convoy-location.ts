@@ -3,6 +3,7 @@
 import * as React from "react";
 import { RoomMember, RoomStatus } from "@/features/rooms/types";
 import { RealtimeConnectionStatus } from "@/features/rooms/realtime/types";
+import { getSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import { DEFAULT_LOCATION_CONFIG } from "../config/location-config";
 import { LocationChannelManager } from "../realtime/location-channel-manager";
 import { locationService } from "../services/location-service";
@@ -21,6 +22,7 @@ export interface UseConvoyLocationOptions {
   currentMember: RoomMember | null;
   isRemoved?: boolean;
   config?: LocationTrackingConfig;
+  onRoomAccessRevokedOrClosed?: () => void;
 }
 
 export interface UseConvoyLocationReturn {
@@ -37,6 +39,15 @@ export interface UseConvoyLocationReturn {
   reconnectLocationRealtime: () => void;
 }
 
+function isAuthorizationOrRoomLossError(message: string): boolean {
+  return (
+    message.includes("UnauthorizedLocationActionError") ||
+    message.includes("RoomClosedError") ||
+    message.includes("RoomNotFoundError") ||
+    message.includes("Authentication required")
+  );
+}
+
 export function useConvoyLocation({
   roomId,
   roomStatus,
@@ -44,6 +55,7 @@ export function useConvoyLocation({
   currentMember,
   isRemoved = false,
   config = DEFAULT_LOCATION_CONFIG,
+  onRoomAccessRevokedOrClosed,
 }: UseConvoyLocationOptions): UseConvoyLocationReturn {
   const [permissionState, setPermissionState] =
     React.useState<LocationPermissionState>("NOT_ENABLED");
@@ -59,6 +71,8 @@ export function useConvoyLocation({
   const watchIdRef = React.useRef<number | null>(null);
   const isSharingIntentRef = React.useRef<boolean>(false);
   const isTabHiddenRef = React.useRef<boolean>(false);
+  const sharingSessionSeqRef = React.useRef<number>(0);
+  const fetchSeqRef = React.useRef<number>(0);
   const lastSentRef = React.useRef<{
     latitude: number;
     longitude: number;
@@ -73,19 +87,23 @@ export function useConvoyLocation({
   // Keep fresh refs for callbacks inside watchPosition and Realtime listeners
   const activeContextRef = React.useRef({
     roomId,
+    members,
     currentMember,
     isRoomActiveForMember,
     config,
+    onRoomAccessRevokedOrClosed,
   });
 
   React.useEffect(() => {
     activeContextRef.current = {
       roomId,
+      members,
       currentMember,
       isRoomActiveForMember,
       config,
+      onRoomAccessRevokedOrClosed,
     };
-  }, [roomId, currentMember, isRoomActiveForMember, config]);
+  }, [roomId, members, currentMember, isRoomActiveForMember, config, onRoomAccessRevokedOrClosed]);
 
   const stopWatcherOnly = React.useCallback(() => {
     if (
@@ -100,26 +118,54 @@ export function useConvoyLocation({
 
   const fetchLocations = React.useCallback(async () => {
     const ctx = activeContextRef.current;
-    if (!ctx.roomId || !ctx.isRoomActiveForMember) {
+    const reqId = ++fetchSeqRef.current;
+    const targetRoomId = ctx.roomId;
+
+    if (!targetRoomId || !ctx.isRoomActiveForMember) {
       setLocationsByMemberId({});
       return;
     }
 
     try {
-      const rows = await locationService.getRoomLocations(ctx.roomId);
+      const rows = await locationService.getRoomLocations(targetRoomId);
+
+      // Discard stale or superseded async responses cleanly
+      const latestCtx = activeContextRef.current;
+      if (
+        reqId !== fetchSeqRef.current ||
+        !latestCtx.isRoomActiveForMember ||
+        latestCtx.roomId !== targetRoomId
+      ) {
+        return;
+      }
+
+      const activeMemberIds = new Set(latestCtx.members.map((m) => m.id));
       const nextMap: Record<string, MemberLocation> = {};
       for (const row of rows) {
-        if (row.isSharing && isValidCoordinate(row.latitude, row.longitude)) {
+        if (
+          activeMemberIds.has(row.memberId) &&
+          row.isSharing &&
+          isValidCoordinate(row.latitude, row.longitude)
+        ) {
           nextMap[row.memberId] = row;
         }
       }
       setLocationsByMemberId(nextMap);
     } catch {
-      // Surface existing last-known locations with aging freshness on network fetch failure
+      // Surface existing last-known locations with aging freshness on transient network fetch failure
     }
   }, []);
 
-  // Reconcile locations when member roster changes (removes markers of departed/kicked members)
+  const memberIdsSignature = React.useMemo(
+    () =>
+      members
+        .map((m) => m.id)
+        .sort()
+        .join(","),
+    [members]
+  );
+
+  // Reconcile locations when member roster changes (removes departed/kicked markers & refetches)
   React.useEffect(() => {
     const activeIds = new Set(members.map((m) => m.id));
     void Promise.resolve().then(() => {
@@ -135,8 +181,12 @@ export function useConvoyLocation({
         }
         return changed ? next : prev;
       });
+      if (isRoomActiveForMember) {
+        void fetchLocations();
+      }
     });
-  }, [members]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [memberIdsSignature, isRoomActiveForMember]);
 
   // Subscribe to member_locations Realtime channel strictly while authorized active member
   React.useEffect(() => {
@@ -146,6 +196,8 @@ export function useConvoyLocation({
     const manager = managerRef.current;
 
     if (!isRoomActiveForMember || !roomId) {
+      fetchSeqRef.current += 1;
+      sharingSessionSeqRef.current += 1;
       manager.unsubscribe();
       stopWatcherOnly();
       isSharingIntentRef.current = false;
@@ -159,9 +211,12 @@ export function useConvoyLocation({
       return;
     }
 
-    void Promise.resolve().then(() => {
-      void fetchLocations();
-    });
+    // In local fallback mode (no Supabase channel SUBSCRIBED callback), perform initial fetch
+    if (!isSupabaseConfigured()) {
+      void Promise.resolve().then(() => {
+        void fetchLocations();
+      });
+    }
 
     manager.subscribe({
       roomId,
@@ -169,13 +224,34 @@ export function useConvoyLocation({
         setLocationRealtimeStatus(status);
       },
       onLocationUpdate: (loc) => {
+        const latestCtx = activeContextRef.current;
+        if (!latestCtx.isRoomActiveForMember || latestCtx.roomId !== loc.roomId) {
+          return;
+        }
+        // Reject updates for non-members (e.g. removed members or unjoined devices)
+        const isActiveMember = latestCtx.members.some((m) => m.id === loc.memberId);
+        if (!isActiveMember) {
+          return;
+        }
+
         setLocationsByMemberId((prev) => {
           const next = { ...prev };
           if (!loc.isSharing || !isValidCoordinate(loc.latitude, loc.longitude)) {
             delete next[loc.memberId];
-          } else {
-            next[loc.memberId] = loc;
+            return next;
           }
+
+          const existing = prev[loc.memberId];
+          if (
+            existing &&
+            existing.recordedAt > loc.recordedAt &&
+            existing.updatedAt > loc.updatedAt
+          ) {
+            // Ignore out-of-order older Realtime update
+            return prev;
+          }
+
+          next[loc.memberId] = loc;
           return next;
         });
       },
@@ -189,7 +265,7 @@ export function useConvoyLocation({
     };
   }, [roomId, isRoomActiveForMember, fetchLocations, stopWatcherOnly]);
 
-  // Network, tab visibility, and permission revocation listeners
+  // Network, tab visibility, sign-out, and permission revocation listeners
   React.useEffect(() => {
     if (typeof window === "undefined") return;
 
@@ -198,7 +274,9 @@ export function useConvoyLocation({
         setPermissionState(watchIdRef.current !== null ? "SHARING" : "PAUSED");
         setLastError(null);
       }
-      void fetchLocations();
+      if (!isSupabaseConfigured()) {
+        void fetchLocations();
+      }
     };
 
     const handleOffline = () => {
@@ -216,10 +294,12 @@ export function useConvoyLocation({
           setPermissionState("PAUSED");
         }
       } else {
-        if (isSharingIntentRef.current) {
+        if (isSharingIntentRef.current && watchIdRef.current !== null) {
           setPermissionState(navigator.onLine ? "SHARING" : "NETWORK_UNAVAILABLE");
         }
-        void fetchLocations();
+        if (!isSupabaseConfigured()) {
+          void fetchLocations();
+        }
       }
     };
 
@@ -232,15 +312,43 @@ export function useConvoyLocation({
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("vayro:location_updated", handleLocalLocationEvent);
 
+    // Clean up immediately if user signs out or loses Supabase auth session
+    let authSubscription: { unsubscribe: () => void } | null = null;
+    if (isSupabaseConfigured()) {
+      const supabase = getSupabaseBrowserClient();
+      if (supabase) {
+        const { data } = supabase.auth.onAuthStateChange((event, session) => {
+          if (event === "SIGNED_OUT" || !session?.user) {
+            isSharingIntentRef.current = false;
+            sharingSessionSeqRef.current += 1;
+            fetchSeqRef.current += 1;
+            stopWatcherOnly();
+            managerRef.current?.unsubscribe();
+            setPermissionState("STOPPED");
+            setLocationsByMemberId({});
+            setMyLocation(null);
+          }
+        });
+        authSubscription = data.subscription;
+      }
+    }
+
     let permissionStatus: PermissionStatus | null = null;
     const handlePermissionChange = () => {
       if (permissionStatus?.state === "denied") {
         isSharingIntentRef.current = false;
+        sharingSessionSeqRef.current += 1;
         stopWatcherOnly();
         setPermissionState("PERMISSION_DENIED");
+        setMyLocation(null);
         setLastError("Location permission was revoked in browser settings.");
         const ctx = activeContextRef.current;
         if (ctx.roomId && ctx.currentMember) {
+          setLocationsByMemberId((prev) => {
+            const next = { ...prev };
+            delete next[ctx.currentMember!.id];
+            return next;
+          });
           void locationService
             .clearMyLocation(ctx.roomId, {
               memberId: ctx.currentMember.id,
@@ -268,16 +376,34 @@ export function useConvoyLocation({
       window.removeEventListener("offline", handleOffline);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("vayro:location_updated", handleLocalLocationEvent);
+      if (authSubscription) {
+        authSubscription.unsubscribe();
+      }
       if (permissionStatus) {
         permissionStatus.removeEventListener("change", handlePermissionChange);
       }
     };
   }, [fetchLocations, stopWatcherOnly]);
 
-  // Ensure geolocation watcher always cleans up on unmount
+  // Ensure geolocation watcher, Realtime channel, and active sharing state clean up on unmount
   React.useEffect(() => {
     return () => {
+      const wasSharing = isSharingIntentRef.current;
+      isSharingIntentRef.current = false;
+      sharingSessionSeqRef.current += 1;
+      fetchSeqRef.current += 1;
       stopWatcherOnly();
+      managerRef.current?.unsubscribe();
+
+      const ctx = activeContextRef.current;
+      if (wasSharing && ctx.roomId && ctx.currentMember && ctx.isRoomActiveForMember) {
+        void locationService
+          .clearMyLocation(ctx.roomId, {
+            memberId: ctx.currentMember.id,
+            guestId: ctx.currentMember.guestId,
+          })
+          .catch(() => {});
+      }
     };
   }, [stopWatcherOnly]);
 
@@ -289,53 +415,96 @@ export function useConvoyLocation({
     return () => clearInterval(interval);
   }, []);
 
-  const transmitReading = React.useCallback(async (coords: LocationCoordinates) => {
-    const ctx = activeContextRef.current;
-    if (!ctx.roomId || !ctx.currentMember || !ctx.isRoomActiveForMember) return;
-    if (!isSharingIntentRef.current || isTabHiddenRef.current) return;
-    if (typeof navigator !== "undefined" && !navigator.onLine) {
-      setPermissionState("NETWORK_UNAVAILABLE");
-      return;
-    }
+  const transmitReading = React.useCallback(
+    async (coords: LocationCoordinates) => {
+      const ctx = activeContextRef.current;
+      if (!ctx.roomId || !ctx.currentMember || !ctx.isRoomActiveForMember) return;
+      if (!isSharingIntentRef.current || isTabHiddenRef.current) return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        setPermissionState("NETWORK_UNAVAILABLE");
+        return;
+      }
 
-    const decision = shouldTransmitLocation(
-      lastSentRef.current,
-      {
+      const decision = shouldTransmitLocation(
+        lastSentRef.current,
+        {
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          accuracy: coords.accuracy,
+          timestamp: coords.timestamp,
+        },
+        ctx.config
+      );
+
+      if (!decision.shouldSend) {
+        return;
+      }
+
+      const targetRoomId = ctx.roomId;
+      const targetMember = ctx.currentMember;
+      const sessionSeq = sharingSessionSeqRef.current;
+
+      lastSentRef.current = {
         latitude: coords.latitude,
         longitude: coords.longitude,
-        accuracy: coords.accuracy,
         timestamp: coords.timestamp,
-      },
-      ctx.config
-    );
+      };
 
-    if (!decision.shouldSend) {
-      return;
-    }
+      try {
+        const saved = await locationService.upsertMyLocation(targetRoomId, coords, {
+          memberId: targetMember.id,
+          guestId: targetMember.guestId,
+        });
 
-    lastSentRef.current = {
-      latitude: coords.latitude,
-      longitude: coords.longitude,
-      timestamp: coords.timestamp,
-    };
+        // If user stopped sharing or room became inactive while request was in flight:
+        // ignore stale UI update and scrub server if it just landed.
+        const latestCtx = activeContextRef.current;
+        if (
+          !isSharingIntentRef.current ||
+          sharingSessionSeqRef.current !== sessionSeq ||
+          !latestCtx.isRoomActiveForMember ||
+          latestCtx.roomId !== targetRoomId
+        ) {
+          if (!isSharingIntentRef.current && latestCtx.roomId === targetRoomId) {
+            void locationService
+              .clearMyLocation(targetRoomId, {
+                memberId: targetMember.id,
+                guestId: targetMember.guestId,
+              })
+              .catch(() => {});
+          }
+          return;
+        }
 
-    try {
-      const saved = await locationService.upsertMyLocation(ctx.roomId, coords, {
-        memberId: ctx.currentMember.id,
-        guestId: ctx.currentMember.guestId,
-      });
+        setLocationsByMemberId((prev) => ({
+          ...prev,
+          [saved.memberId]: saved,
+        }));
+        setLastError(null);
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Failed to publish location update.";
 
-      setLocationsByMemberId((prev) => ({
-        ...prev,
-        [saved.memberId]: saved,
-      }));
-      setLastError(null);
-    } catch (err) {
-      setLastError(
-        err instanceof Error ? err.message : "Failed to publish location update."
-      );
-    }
-  }, []);
+        if (isAuthorizationOrRoomLossError(message)) {
+          // Immediately terminate sharing & trigger authoritative room reconciliation
+          isSharingIntentRef.current = false;
+          sharingSessionSeqRef.current += 1;
+          lastSentRef.current = null;
+          stopWatcherOnly();
+          managerRef.current?.unsubscribe();
+          setLocationsByMemberId({});
+          setMyLocation(null);
+          setPermissionState("STOPPED");
+          setLastError(message);
+          activeContextRef.current.onRoomAccessRevokedOrClosed?.();
+          return;
+        }
+
+        setLastError(message);
+      }
+    },
+    [stopWatcherOnly]
+  );
 
   const startSharing = React.useCallback(() => {
     const ctx = activeContextRef.current;
@@ -353,6 +522,7 @@ export function useConvoyLocation({
 
     // Prevent duplicate watchers
     stopWatcherOnly();
+    sharingSessionSeqRef.current += 1;
     isSharingIntentRef.current = true;
     isTabHiddenRef.current =
       typeof document !== "undefined" && document.visibilityState === "hidden";
@@ -411,6 +581,7 @@ export function useConvoyLocation({
         switch (geoError.code) {
           case geoError.PERMISSION_DENIED:
             isSharingIntentRef.current = false;
+            sharingSessionSeqRef.current += 1;
             stopWatcherOnly();
             setPermissionState("PERMISSION_DENIED");
             setLastError(
@@ -443,6 +614,7 @@ export function useConvoyLocation({
 
   const stopSharing = React.useCallback(async () => {
     isSharingIntentRef.current = false;
+    sharingSessionSeqRef.current += 1;
     lastSentRef.current = null;
     stopWatcherOnly();
     setPermissionState("STOPPED");

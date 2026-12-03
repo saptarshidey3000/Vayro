@@ -12,7 +12,8 @@ export const env = {
     serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY ?? "",
   },
   livekit: {
-    url: process.env.NEXT_PUBLIC_LIVEKIT_URL ?? "",
+    url: process.env.LIVEKIT_URL ?? process.env.NEXT_PUBLIC_LIVEKIT_URL ?? "",
+    publicUrl: process.env.NEXT_PUBLIC_LIVEKIT_URL ?? "",
     apiKey: process.env.LIVEKIT_API_KEY ?? "",
     apiSecret: process.env.LIVEKIT_API_SECRET ?? "",
   },

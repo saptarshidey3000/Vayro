@@ -14,6 +14,8 @@ import { generateRoomCode, normalizeRoomCode, isValidRoomCode } from "../utils/r
  */
 export const ROOMS_STORAGE_KEY = "vayro_rooms_data";
 export const ROOM_MEMBERS_STORAGE_KEY = "vayro_room_members_data";
+export const ROOM_KICKED_STORAGE_KEY = "vayro_room_kicked_data";
+const LOCATIONS_STORAGE_KEY = "vayro_member_locations_data";
 
 /**
  * Custom Domain Errors for Convoy Rooms
@@ -50,6 +52,13 @@ export class UnauthorizedHostActionError extends Error {
   constructor(action = "modify room settings") {
     super(`Only the convoy lead host is authorized to ${action}.`);
     this.name = "UnauthorizedHostActionError";
+  }
+}
+
+export class MemberRemovedError extends Error {
+  constructor() {
+    super("You were removed from this convoy by the host and cannot rejoin.");
+    this.name = "MemberRemovedError";
   }
 }
 
@@ -161,6 +170,43 @@ export class LocalRoomRepository implements IRoomRepository {
     }
   }
 
+  private getKickedMap(): Record<string, string[]> {
+    if (!this.isBrowser()) return {};
+    try {
+      const raw = window.localStorage.getItem(ROOM_KICKED_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as Record<string, string[]>) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private saveKickedMap(map: Record<string, string[]>): void {
+    if (!this.isBrowser()) return;
+    try {
+      window.localStorage.setItem(ROOM_KICKED_STORAGE_KEY, JSON.stringify(map));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  private purgeLocalLocations(roomId: string, guestId?: string): void {
+    if (!this.isBrowser()) return;
+    try {
+      const raw = window.localStorage.getItem(LOCATIONS_STORAGE_KEY);
+      if (!raw) return;
+      const items = JSON.parse(raw) as Array<{ roomId?: string; guestId?: string; memberId?: string }>;
+      const filtered = items.filter((item) => {
+        if (item.roomId !== roomId) return true;
+        if (!guestId) return false;
+        return item.guestId !== guestId && item.memberId !== guestId;
+      });
+      window.localStorage.setItem(LOCATIONS_STORAGE_KEY, JSON.stringify(filtered));
+      window.dispatchEvent(new CustomEvent("vayro:location_updated"));
+    } catch {
+      // Ignore parse/storage errors
+    }
+  }
+
   private notifyChange(): void {
     if (!this.isBrowser()) return;
     try {
@@ -268,6 +314,11 @@ export class LocalRoomRepository implements IRoomRepository {
       throw new RoomClosedError();
     }
 
+    const kicked = this.getKickedMap()[room.id] || [];
+    if (kicked.includes(guestProfile.displayName)) {
+      throw new MemberRemovedError();
+    }
+
     const members = this.getStoredMembers();
     const roomMembers = members.filter((m) => m.roomId === room.id);
 
@@ -329,6 +380,10 @@ export class LocalRoomRepository implements IRoomRepository {
       throw new UnauthorizedHostActionError("update convoy settings");
     }
 
+    if (room.status === "closed") {
+      throw new RoomClosedError();
+    }
+
     const updatedRoom: Room = {
       ...room,
       name: updates.name ? updates.name.trim() : room.name,
@@ -340,6 +395,10 @@ export class LocalRoomRepository implements IRoomRepository {
 
     rooms[index] = updatedRoom;
     this.saveStoredRooms(rooms);
+
+    if (updatedRoom.status === "closed") {
+      this.purgeLocalLocations(roomId);
+    }
 
     return updatedRoom;
   }
@@ -425,12 +484,20 @@ export class LocalRoomRepository implements IRoomRepository {
       throw new Error("Host cannot kick themselves. Use leave convoy instead.");
     }
 
+    const kickedMap = this.getKickedMap();
+    const list = kickedMap[roomId] || [];
+    if (!list.includes(targetGuestId)) {
+      kickedMap[roomId] = [...list, targetGuestId];
+      this.saveKickedMap(kickedMap);
+    }
+
     let members = this.getStoredMembers();
     members = members.filter(
       (m) => !(m.roomId === roomId && (m.guestId === targetGuestId || m.displayName === targetGuestId))
     );
 
     this.saveStoredMembers(members);
+    this.purgeLocalLocations(roomId, targetGuestId);
   }
 
   async leaveRoom(
@@ -450,6 +517,7 @@ export class LocalRoomRepository implements IRoomRepository {
       (m) => !(m.roomId === roomId && (m.guestId === guestId || m.displayName === guestId))
     );
     this.saveStoredMembers(members);
+    this.purgeLocalLocations(roomId, guestId);
 
     // If departing member was host
     if (room.hostGuestId === guestId) {

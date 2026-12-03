@@ -624,3 +624,575 @@ test("Map Style Preset Builder Tests", async (t) => {
     );
   });
 });
+
+test("Phase 07.1 — Static SQL Migration 8 & Repository Security Verification", async (t) => {
+  const migration8Path = path.resolve(
+    process.cwd(),
+    "supabase/migrations/20261129000008_location_security_audit_fixes.sql"
+  );
+  assert.ok(fs.existsSync(migration8Path), "Migration 8 file must exist");
+  const migration8Sql = fs.readFileSync(migration8Path, "utf8");
+
+  await t.test("creates private room_kicked_users table with RLS and zero client grants", () => {
+    assert.ok(
+      migration8Sql.includes("CREATE TABLE IF NOT EXISTS public.room_kicked_users"),
+      "room_kicked_users table must exist"
+    );
+    assert.ok(
+      migration8Sql.includes("ALTER TABLE public.room_kicked_users ENABLE ROW LEVEL SECURITY;"),
+      "RLS must be enabled on room_kicked_users"
+    );
+    assert.ok(
+      migration8Sql.includes("REVOKE ALL ON public.room_kicked_users FROM PUBLIC, anon, authenticated;"),
+      "All client privileges must be revoked from room_kicked_users"
+    );
+  });
+
+  await t.test("blocks kicked-user rejoins in join_room_atomic and reports removal in get_room_by_code_public", () => {
+    assert.ok(
+      migration8Sql.includes("MemberRemovedError: You were removed from this convoy by the host and cannot rejoin."),
+      "join_room_atomic must reject removed members"
+    );
+    assert.ok(
+      migration8Sql.includes("'is_removed', v_is_removed"),
+      "get_room_by_code_public must expose caller-only is_removed flag"
+    );
+  });
+
+  await t.test("enforces terminal closed-room lifecycle, FOR KEY SHARE lock, and stale-write rejection", () => {
+    assert.ok(
+      migration8Sql.includes("RoomClosedError: Closed convoy rooms cannot be modified or reopened."),
+      "update_room_settings must prevent modifying or reopening closed rooms"
+    );
+    assert.ok(
+      migration8Sql.includes("FOR KEY SHARE"),
+      "upsert_member_location_atomic must lock room row to serialize against concurrent closure"
+    );
+    assert.ok(
+      migration8Sql.includes("StaleCoordinateError: Location reading is older than the allowed transmission window."),
+      "upsert_member_location_atomic must reject replays older than 5 minutes"
+    );
+    assert.ok(
+      migration8Sql.includes("public.member_locations.recorded_at <= EXCLUDED.recorded_at"),
+      "upsert_member_location_atomic must prevent out-of-order delayed writes from overwriting newer coordinates"
+    );
+    assert.ok(
+      migration8Sql.includes("REVOKE ALL ON FUNCTION public.purge_locations_on_room_close FROM PUBLIC, anon, authenticated;"),
+      "Trigger function execution must remain revoked from client roles"
+    );
+  });
+
+  await t.test("repositories throw on read errors and map MemberRemovedError cleanly", () => {
+    const locRepoTs = fs.readFileSync(
+      path.resolve(process.cwd(), "src/features/location/repositories/supabase-location-repository.ts"),
+      "utf8"
+    );
+    assert.ok(
+      locRepoTs.includes("if (error) {\n      throw new Error"),
+      "SupabaseLocationRepository.getRoomLocations must throw on query error rather than returning empty array"
+    );
+
+    const roomRepoTs = fs.readFileSync(
+      path.resolve(process.cwd(), "src/features/rooms/repositories/supabase-room-repository.ts"),
+      "utf8"
+    );
+    assert.ok(
+      roomRepoTs.includes('if (msg.includes("MemberRemovedError"))'),
+      "SupabaseRoomRepository.joinRoom must throw MemberRemovedError"
+    );
+    assert.ok(
+      roomRepoTs.includes("if (error) {\n      throw new Error"),
+      "SupabaseRoomRepository.getRoomMembers must throw on query error rather than returning empty array"
+    );
+  });
+
+  await t.test("useConvoyLocation and ConvoyMapView enforce stale-async guards, unmount scrub, and selection cleanup", () => {
+    const hookTs = fs.readFileSync(
+      path.resolve(process.cwd(), "src/features/location/hooks/use-convoy-location.ts"),
+      "utf8"
+    );
+    assert.ok(hookTs.includes("fetchSeqRef"), "Must guard against out-of-order async fetch responses");
+    assert.ok(hookTs.includes("sharingSessionSeqRef"), "Must guard against in-flight write completing after stopSharing");
+    assert.ok(hookTs.includes("isAuthorizationOrRoomLossError"), "Must immediately stop watcher & reconcile on auth/closure RPC rejection");
+    assert.ok(hookTs.includes("onAuthStateChange"), "Must clean up watcher and locations on sign-out");
+    assert.ok(hookTs.includes("memberIdsSignature"), "Must reconcile locations whenever membership roster changes");
+
+    const mapViewTs = fs.readFileSync(
+      path.resolve(process.cwd(), "src/features/location/components/convoy-map-view.tsx"),
+      "utf8"
+    );
+    assert.ok(mapViewTs.includes("clearCachedRoomViewport"), "Must clear cached room viewport on removal or closure");
+    assert.ok(mapViewTs.includes("onRoomAccessRevokedOrClosed"), "Must trigger room refresh when location RPC reports access loss");
+    assert.ok(mapViewTs.includes("disabled={!isSharingMember}"), "Non-sharing member pills must not open stale telemetry cards");
+  });
+});
+
+test("Phase 07.1 — Mocked Database & Client Lifecycle Security Scenarios", async (t) => {
+  // Stateful in-memory simulation mirroring Migration 7 + Migration 8 + hook reconciliation
+  function createMockConvoyDb() {
+    const rooms = new Map();
+    const members = new Map(); // key `${roomId}:${userId}`
+    const kicked = new Set(); // `${roomId}:${userId}`
+    const locations = new Map(); // key `${roomId}:${userId}`
+    let roomSeq = 0;
+
+    return {
+      createRoom(userId, code) {
+        const roomId = `room-${++roomSeq}`;
+        rooms.set(roomId, { id: roomId, code, status: "active", host_user_id: userId, sync_version: 1 });
+        const memberId = `mem-${roomId}-${userId}`;
+        members.set(`${roomId}:${userId}`, { id: memberId, room_id: roomId, user_id: userId });
+        return { roomId, memberId };
+      },
+      joinRoom(userId, roomId) {
+        const room = rooms.get(roomId);
+        if (!room) throw new Error("RoomNotFoundError");
+        if (room.status === "closed") throw new Error("RoomClosedError");
+        if (kicked.has(`${roomId}:${userId}`)) throw new Error("MemberRemovedError");
+        const memberId = `mem-${roomId}-${userId}`;
+        members.set(`${roomId}:${userId}`, { id: memberId, room_id: roomId, user_id: userId });
+        room.sync_version += 1;
+        return memberId;
+      },
+      removeMember(hostUserId, roomId, targetUserId) {
+        const room = rooms.get(roomId);
+        if (!room || room.status === "closed") throw new Error("RoomClosedError");
+        if (room.host_user_id !== hostUserId) throw new Error("UnauthorizedHostActionError");
+        kicked.add(`${roomId}:${targetUserId}`);
+        members.delete(`${roomId}:${targetUserId}`);
+        // FK ON DELETE CASCADE
+        locations.delete(`${roomId}:${targetUserId}`);
+        room.sync_version += 1;
+      },
+      closeRoom(hostUserId, roomId) {
+        const room = rooms.get(roomId);
+        if (!room) throw new Error("RoomNotFoundError");
+        if (room.host_user_id !== hostUserId) throw new Error("UnauthorizedHostActionError");
+        if (room.status === "closed") throw new Error("RoomClosedError");
+        room.status = "closed";
+        room.sync_version += 1;
+        // trg_purge_locations_on_room_close
+        for (const [k, v] of locations.entries()) {
+          if (v.room_id === roomId) locations.delete(k);
+        }
+      },
+      reopenRoom(hostUserId, roomId) {
+        const room = rooms.get(roomId);
+        if (!room) throw new Error("RoomNotFoundError");
+        if (room.host_user_id !== hostUserId) throw new Error("UnauthorizedHostActionError");
+        if (room.status === "closed") throw new Error("RoomClosedError");
+        room.status = "active";
+      },
+      upsertLocation(authUid, roomId, lat, lng, recordedAtMs, nowMs = Date.now()) {
+        if (!authUid) throw new Error("Authentication required.");
+        if (!isValidCoordinate(lat, lng)) throw new Error("InvalidCoordinateError");
+        const room = rooms.get(roomId);
+        if (!room) throw new Error("RoomNotFoundError");
+        if (room.status === "closed") throw new Error("RoomClosedError");
+        const mem = members.get(`${roomId}:${authUid}`);
+        if (!mem) throw new Error("UnauthorizedLocationActionError");
+        if (recordedAtMs < nowMs - 300_000) throw new Error("StaleCoordinateError");
+
+        const key = `${roomId}:${authUid}`;
+        const existing = locations.get(key);
+        if (existing && existing.is_sharing && existing.recordedAt > recordedAtMs) {
+          return existing; // Ignore out-of-order delayed HTTP write
+        }
+
+        const row = {
+          room_id: roomId,
+          member_id: mem.id,
+          user_id: authUid,
+          latitude: lat,
+          longitude: lng,
+          is_sharing: true,
+          recordedAt: recordedAtMs,
+          updatedAt: nowMs,
+        };
+        locations.set(key, row);
+        return row;
+      },
+      clearLocation(authUid, roomId) {
+        const key = `${roomId}:${authUid}`;
+        const existing = locations.get(key);
+        if (!existing) return;
+        locations.set(key, {
+          ...existing,
+          latitude: null,
+          longitude: null,
+          is_sharing: false,
+          updatedAt: Date.now(),
+        });
+      },
+      selectRoomLocationsRLS(authUid, roomId) {
+        const room = rooms.get(roomId);
+        if (!room || room.status !== "active") return [];
+        if (!members.has(`${roomId}:${authUid}`)) return [];
+        return Array.from(locations.values()).filter((l) => l.room_id === roomId && l.is_sharing);
+      },
+    };
+  }
+
+  await t.test("A. Member removal cascades location, blocks writes/reads/rejoin, and preserves other rooms", () => {
+    const db = createMockConvoyDb();
+    const { roomId: r1 } = db.createRoom("host-A", "VY-ROOM01");
+    db.joinRoom("driver-B", r1);
+    const { roomId: r2 } = db.createRoom("other-C", "VY-ROOM02");
+
+    const now = 1_700_000_000_000;
+    db.upsertLocation("host-A", r1, 12.97, 77.59, now, now);
+    db.upsertLocation("driver-B", r1, 12.98, 77.60, now, now);
+    db.upsertLocation("other-C", r2, 28.61, 77.20, now, now);
+
+    assert.equal(db.selectRoomLocationsRLS("host-A", r1).length, 2);
+
+    // Host removes driver-B
+    db.removeMember("host-A", r1, "driver-B");
+
+    // Host sees only self; driver-B vanishes immediately without DELETE event
+    const remaining = db.selectRoomLocationsRLS("host-A", r1);
+    assert.equal(remaining.length, 1);
+    assert.equal(remaining[0].user_id, "host-A");
+
+    // Removed member loses read, write, and rejoin ability
+    assert.deepEqual(db.selectRoomLocationsRLS("driver-B", r1), []);
+    assert.throws(() => db.upsertLocation("driver-B", r1, 12.99, 77.61, now + 4000, now + 4000), /UnauthorizedLocationActionError/);
+    assert.throws(() => db.joinRoom("driver-B", r1), /MemberRemovedError/);
+
+    // Room 2 untouched and isolated
+    assert.equal(db.selectRoomLocationsRLS("other-C", r2).length, 1);
+    assert.deepEqual(db.selectRoomLocationsRLS("host-A", r2), []);
+  });
+
+  await t.test("B. Room closure purges locations, blocks writes/reads, and forbids reopening", () => {
+    const db = createMockConvoyDb();
+    const { roomId } = db.createRoom("host-A", "VY-CLOSE1");
+    db.joinRoom("driver-B", roomId);
+    const now = 1_700_000_000_000;
+
+    db.upsertLocation("host-A", roomId, 12.97, 77.59, now, now);
+    db.upsertLocation("driver-B", roomId, 12.98, 77.60, now, now);
+
+    db.closeRoom("host-A", roomId);
+
+    assert.deepEqual(db.selectRoomLocationsRLS("host-A", roomId), []);
+    assert.deepEqual(db.selectRoomLocationsRLS("driver-B", roomId), []);
+    assert.throws(() => db.upsertLocation("host-A", roomId, 12.97, 77.59, now + 5000, now + 5000), /RoomClosedError/);
+    assert.throws(() => db.reopenRoom("host-A", roomId), /RoomClosedError/);
+  });
+
+  await t.test("C & D. Stale replays, out-of-order writes, invalid coords, and stop-sharing scrub behave securely", () => {
+    const db = createMockConvoyDb();
+    const { roomId } = db.createRoom("host-A", "VY-AUTH01");
+    db.joinRoom("driver-B", roomId);
+    const now = 1_700_000_000_000;
+
+    // Out-of-range coordinates rejected
+    assert.throws(() => db.upsertLocation("driver-B", roomId, 95, 77.5, now, now), /InvalidCoordinateError/);
+    // Replay older than 5 minutes rejected
+    assert.throws(() => db.upsertLocation("driver-B", roomId, 12.9, 77.5, now - 400_000, now), /StaleCoordinateError/);
+
+    // Newer write t=10s followed by delayed write t=5s -> newer retained
+    db.upsertLocation("driver-B", roomId, 12.95, 77.55, now + 10_000, now + 10_000);
+    const afterDelayed = db.upsertLocation("driver-B", roomId, 12.91, 77.51, now + 5_000, now + 11_000);
+    assert.equal(afterDelayed.latitude, 12.95);
+    assert.equal(afterDelayed.longitude, 77.55);
+
+    // Stop sharing scrubs coordinates
+    db.clearLocation("driver-B", roomId);
+    assert.deepEqual(db.selectRoomLocationsRLS("host-A", roomId), []);
+  });
+
+  await t.test("E. Async stale fetch and out-of-order Realtime update guards discard older state", () => {
+    // Replicate sequence guard & active-member filter from useConvoyLocation
+    let fetchSeq = 0;
+    let state = {};
+    const activeMembers = new Set(["m-1", "m-2"]);
+
+    function applyAsyncFetch(reqSeq, rows) {
+      if (reqSeq !== fetchSeq) return false;
+      const next = {};
+      for (const r of rows) {
+        if (activeMembers.has(r.memberId) && r.isSharing) next[r.memberId] = r;
+      }
+      state = next;
+      return true;
+    }
+
+    const slowReq = ++fetchSeq;
+    const fastReq = ++fetchSeq;
+
+    // Fast newer request lands first (only m-1 sharing; m-2 left)
+    activeMembers.delete("m-2");
+    assert.equal(applyAsyncFetch(fastReq, [{ memberId: "m-1", isSharing: true, recordedAt: 200, updatedAt: 200 }]), true);
+    // Older slower request arrives later -> must be ignored so m-2 does NOT reappear
+    assert.equal(applyAsyncFetch(slowReq, [
+      { memberId: "m-1", isSharing: true, recordedAt: 100, updatedAt: 100 },
+      { memberId: "m-2", isSharing: true, recordedAt: 100, updatedAt: 100 },
+    ]), false);
+    assert.ok(!state["m-2"]);
+    assert.equal(state["m-1"].recordedAt, 200);
+  });
+});
+
+test("Phase 07.1.1 — Migration 9 (FOR SHARE) & Simulated PostgreSQL Row-Lock Concurrency", async (t) => {
+  const migration9Path = path.resolve(
+    process.cwd(),
+    "supabase/migrations/20261129000009_fix_location_room_share_lock.sql"
+  );
+  assert.ok(fs.existsSync(migration9Path), "Migration 9 file must exist");
+  const migration9Sql = fs.readFileSync(migration9Path, "utf8");
+
+  await t.test("Static SQL: Migration 9 upgrades upsert_member_location_atomic to FOR SHARE and checks status after lock", () => {
+    const fnStart = migration9Sql.indexOf("CREATE OR REPLACE FUNCTION public.upsert_member_location_atomic");
+    assert.ok(fnStart !== -1, "Must redefine upsert_member_location_atomic");
+    const fnBody = migration9Sql.slice(fnStart);
+
+    const shareLockIdx = fnBody.indexOf("FOR SHARE;");
+    const statusCheckIdx = fnBody.indexOf("IF v_room.status = 'closed' THEN");
+    assert.ok(shareLockIdx !== -1, "Must acquire FOR SHARE on public.rooms");
+    assert.ok(!fnBody.includes("FOR KEY SHARE"), "Must NOT use weak FOR KEY SHARE lock inside function body");
+    assert.ok(statusCheckIdx > shareLockIdx, "Must verify v_room.status = 'closed' strictly AFTER acquiring FOR SHARE");
+    assert.ok(fnBody.includes("SECURITY DEFINER"), "Must preserve SECURITY DEFINER");
+    assert.ok(fnBody.includes("SET search_path = public, auth"), "Must preserve safe search_path");
+    assert.ok(fnBody.includes("v_user_id := auth.uid();"), "Must derive identity strictly from auth.uid()");
+    assert.ok(
+      migration9Sql.includes("REVOKE ALL ON FUNCTION public.upsert_member_location_atomic FROM PUBLIC, anon;") &&
+        migration9Sql.includes("GRANT EXECUTE ON FUNCTION public.upsert_member_location_atomic TO authenticated;"),
+      "Must preserve execution grants"
+    );
+  });
+
+  // Async two-session PostgreSQL row-lock & READ COMMITTED simulator
+  // Lock compatibility table directly mirrors PostgreSQL documentation:
+  //   FOR KEY SHARE conflicts ONLY with FOR UPDATE (NOT FOR NO KEY UPDATE)
+  //   FOR SHARE conflicts with FOR NO KEY UPDATE and FOR UPDATE
+  const CONFLICTS = {
+    FOR_KEY_SHARE: new Set(["FOR_UPDATE"]),
+    FOR_SHARE: new Set(["FOR_NO_KEY_UPDATE", "FOR_UPDATE"]),
+    FOR_NO_KEY_UPDATE: new Set(["FOR_SHARE", "FOR_NO_KEY_UPDATE", "FOR_UPDATE"]),
+    FOR_UPDATE: new Set(["FOR_KEY_SHARE", "FOR_SHARE", "FOR_NO_KEY_UPDATE", "FOR_UPDATE"]),
+  };
+
+  function createLockSimulator() {
+    let committedRoom = { id: "room-1", status: "active" };
+    const committedLocations = new Map(); // userId -> { lat, lng }
+    const heldLocks = []; // { txId, mode }
+    const waiters = [];
+
+    function conflictsWithHeld(txId, mode) {
+      return heldLocks.some((h) => h.txId !== txId && CONFLICTS[mode].has(h.mode));
+    }
+
+    function tryWakeWaiters() {
+      for (let i = 0; i < waiters.length; i++) {
+        const w = waiters[i];
+        if (!conflictsWithHeld(w.txId, w.mode)) {
+          waiters.splice(i, 1);
+          i--;
+          heldLocks.push({ txId: w.txId, mode: w.mode });
+          // Under PostgreSQL READ COMMITTED, resumed lock sees latest committed row
+          w.resolve({ ...committedRoom });
+        }
+      }
+    }
+
+    return {
+      async lockRoom(txId, mode, onWait) {
+        if (conflictsWithHeld(txId, mode)) {
+          if (onWait) onWait();
+          return new Promise((resolve) => {
+            waiters.push({ txId, mode, resolve });
+          });
+        }
+        heldLocks.push({ txId, mode });
+        return { ...committedRoom };
+      },
+      beginTx(txId) {
+        const stagedLocations = new Map();
+        let stagedRoomStatus = null;
+        return {
+          txId,
+          stageLocation(userId, lat, lng) {
+            stagedLocations.set(userId, { lat, lng });
+          },
+          closeRoomAndPurge() {
+            stagedRoomStatus = "closed";
+          },
+          commit() {
+            if (stagedRoomStatus === "closed") {
+              committedRoom = { ...committedRoom, status: "closed" };
+              // trg_purge_locations_on_room_close
+              committedLocations.clear();
+            }
+            for (const [k, v] of stagedLocations.entries()) {
+              committedLocations.set(k, v);
+            }
+            for (let i = heldLocks.length - 1; i >= 0; i--) {
+              if (heldLocks[i].txId === txId) heldLocks.splice(i, 1);
+            }
+            tryWakeWaiters();
+          },
+          rollback() {
+            for (let i = heldLocks.length - 1; i >= 0; i--) {
+              if (heldLocks[i].txId === txId) heldLocks.splice(i, 1);
+            }
+            tryWakeWaiters();
+          },
+        };
+      },
+      getCommittedRoom() {
+        return committedRoom;
+      },
+      getCommittedLocations() {
+        return Array.from(committedLocations.values());
+      },
+    };
+  }
+
+  await t.test("Demonstrates Migration 8 bug: FOR KEY SHARE fails to block non-key UPDATE (FOR NO KEY UPDATE)", async () => {
+    const sim = createLockSimulator();
+    const txLoc = sim.beginTx("tx-loc");
+    const txClose = sim.beginTx("tx-close");
+
+    // 1. Location tx acquires FOR KEY SHARE and observes active room
+    const roomSnap = await sim.lockRoom(txLoc.txId, "FOR_KEY_SHARE");
+    assert.equal(roomSnap.status, "active");
+
+    // 2. Non-key UPDATE rooms SET status='closed' acquires FOR NO KEY UPDATE -> DOES NOT BLOCK!
+    let closeWaited = false;
+    await sim.lockRoom(txClose.txId, "FOR_NO_KEY_UPDATE", () => {
+      closeWaited = true;
+    });
+    assert.equal(closeWaited, false, "FOR KEY SHARE does NOT block FOR NO KEY UPDATE");
+
+    // 3. Closure commits & purges BEFORE location tx commits -> location tx then commits orphaned row!
+    txClose.closeRoomAndPurge();
+    txClose.commit();
+    txLoc.stageLocation("user-1", 12.97, 77.59);
+    txLoc.commit();
+
+    assert.equal(sim.getCommittedRoom().status, "closed");
+    assert.equal(sim.getCommittedLocations().length, 1, "Write-skew leaves orphaned location in closed room");
+  });
+
+  await t.test("Scenario A (Simulated): Location write starts first (FOR SHARE); closure waits then purges all locations", async () => {
+    const sim = createLockSimulator();
+    const events = [];
+    const txLoc = sim.beginTx("tx-loc");
+    const txClose = sim.beginTx("tx-close");
+
+    // 1. Location tx acquires FOR SHARE on active room
+    const locRoom = await sim.lockRoom(txLoc.txId, "FOR_SHARE");
+    assert.equal(locRoom.status, "active");
+    events.push("loc_acquired_for_share");
+
+    // 2. Closure attempts non-key UPDATE (FOR NO KEY UPDATE) and MUST wait
+    let closeWaited = false;
+    const closePromise = sim
+      .lockRoom(txClose.txId, "FOR_NO_KEY_UPDATE", () => {
+        closeWaited = true;
+        events.push("close_waiting");
+      })
+      .then(() => {
+        events.push("close_acquired_after_loc");
+        txClose.closeRoomAndPurge();
+        txClose.commit();
+        events.push("close_committed");
+      });
+
+    await Promise.resolve();
+    assert.equal(closeWaited, true, "Closure must block waiting on FOR SHARE");
+
+    // 3. Location tx stages insert and commits, releasing FOR SHARE
+    txLoc.stageLocation("user-1", 12.97, 77.59);
+    txLoc.commit();
+    events.push("loc_committed");
+
+    await closePromise;
+
+    assert.deepEqual(events, [
+      "loc_acquired_for_share",
+      "close_waiting",
+      "loc_committed",
+      "close_acquired_after_loc",
+      "close_committed",
+    ]);
+    assert.equal(sim.getCommittedRoom().status, "closed");
+    assert.deepEqual(sim.getCommittedLocations(), [], "No active location remains after closure commits");
+  });
+
+  await t.test("Scenario B (Simulated): Closure starts first (FOR UPDATE or FOR NO KEY UPDATE); location waits, sees closed, and fails", async () => {
+    for (const closureLockMode of ["FOR_UPDATE", "FOR_NO_KEY_UPDATE"]) {
+      const sim = createLockSimulator();
+      const events = [];
+      const txClose = sim.beginTx("tx-close");
+      const txLoc = sim.beginTx("tx-loc");
+
+      // 1. Closure acquires room lock first
+      await sim.lockRoom(txClose.txId, closureLockMode);
+      events.push(`close_acquired_${closureLockMode}`);
+
+      // 2. Location write attempts FOR SHARE and MUST wait
+      let locWaited = false;
+      let locError = null;
+      const locPromise = sim
+        .lockRoom(txLoc.txId, "FOR_SHARE", () => {
+          locWaited = true;
+          events.push("loc_waiting");
+        })
+        .then((refetchedRoom) => {
+          events.push("loc_resumed");
+          if (refetchedRoom.status === "closed") {
+            txLoc.rollback();
+            throw new Error("RoomClosedError: This convoy room has concluded or been closed.");
+          }
+          txLoc.stageLocation("user-1", 12.97, 77.59);
+          txLoc.commit();
+        })
+        .catch((err) => {
+          locError = err;
+        });
+
+      await Promise.resolve();
+      assert.equal(locWaited, true, `Location write must wait on ${closureLockMode}`);
+
+      // 3. Closure marks closed, purges, and commits
+      txClose.closeRoomAndPurge();
+      txClose.commit();
+      events.push("close_committed");
+
+      await locPromise;
+
+      assert.ok(locError && /RoomClosedError/.test(locError.message), "Location write must fail with RoomClosedError");
+      assert.equal(sim.getCommittedRoom().status, "closed");
+      assert.deepEqual(sim.getCommittedLocations(), [], "Zero locations inserted after closure");
+      assert.deepEqual(events, [
+        `close_acquired_${closureLockMode}`,
+        "loc_waiting",
+        "close_committed",
+        "loc_resumed",
+      ]);
+    }
+  });
+
+  await t.test("Concurrent location writers (FOR SHARE + FOR SHARE) do not block each other", async () => {
+    const sim = createLockSimulator();
+    const txA = sim.beginTx("tx-driver-A");
+    const txB = sim.beginTx("tx-driver-B");
+
+    let bWaited = false;
+    await sim.lockRoom(txA.txId, "FOR_SHARE");
+    await sim.lockRoom(txB.txId, "FOR_SHARE", () => {
+      bWaited = true;
+    });
+
+    assert.equal(bWaited, false, "Multiple drivers must acquire FOR SHARE concurrently without blocking");
+    txA.stageLocation("driver-A", 12.97, 77.59);
+    txB.stageLocation("driver-B", 12.98, 77.60);
+    txA.commit();
+    txB.commit();
+
+    assert.equal(sim.getCommittedLocations().length, 2);
+  });
+});

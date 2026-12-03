@@ -84,7 +84,19 @@ VAYRO offers frictionless, zero-registration guest access for drivers:
    - Click **"New query"**.
    - Copy contents of [supabase/migrations/20261129000007_member_locations.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000007_member_locations.sql).
    - Paste into SQL Editor and click **"Run"**.
-10. Verify output confirms:
+10. **Run Migration 8 (Phase 07.1 Location Security & Cleanup Audit Fixes):**
+   - Click **"New query"**.
+   - Copy contents of [supabase/migrations/20261129000008_location_security_audit_fixes.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000008_location_security_audit_fixes.sql).
+   - Paste into SQL Editor and click **"Run"**.
+11. **Run Migration 9 (Phase 07.1.1 Room Lock Concurrency Fix — `FOR SHARE`):**
+   - Click **"New query"**.
+   - Copy contents of [supabase/migrations/20261129000009_fix_location_room_share_lock.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000009_fix_location_room_share_lock.sql).
+   - Paste into SQL Editor and click **"Run"**.
+12. **Run Migration 10 (Phase 08 Crew Radio Speaking Floor):**
+   - Click **"New query"**.
+   - Copy contents of [supabase/migrations/20261129000010_radio_speaking_floor.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000010_radio_speaking_floor.sql).
+   - Paste into SQL Editor and click **"Run"**.
+13. Verify output confirms:
    - `rooms` and `room_members` tables created with indexes and constraints.
    - Non-recursive helper function `get_auth_user_room_ids()` applied to RLS policies.
    - Guard trigger `trg_guard_member_role_changes` declared as `SECURITY INVOKER` with dual verification (`current_user` check + transaction-scoped `vayro.trusted_context`).

@@ -32,6 +32,7 @@ export interface Room {
   hostGuestId: string; // Callsign / ID of host
   status: RoomStatus;
   maxMembers: number; // Default 10, min 2, max 20
+  isRemovedByHost?: boolean; // Set when pre-join/public lookup detects caller was removed by host
   createdAt: number;
   updatedAt: number;
 }

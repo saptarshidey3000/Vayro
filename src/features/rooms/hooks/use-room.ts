@@ -80,6 +80,15 @@ export function useRoom(roomCode?: string): UseRoomReturn {
         return;
       }
 
+      if (foundRoom.isRemovedByHost) {
+        isRemovedRef.current = true;
+        setRemovedRoomCode(roomCode);
+        setRoom(null);
+        setMembers([]);
+        setError("You have been removed from this convoy by the host.");
+        return;
+      }
+
       const roomMembers = await roomService.getRoomMembers(foundRoom.id);
       const isCurrentlyMember = Boolean(
         activeGuestId &&
@@ -113,8 +122,11 @@ export function useRoom(roomCode?: string): UseRoomReturn {
       setRoom(foundRoom);
       setMembers(roomMembers);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to load room details.";
-      setError(msg);
+      // Preserve active room & roster during transient network glitches so drivers are not locked out mid-convoy
+      if (!wasMemberRef.current) {
+        const msg = err instanceof Error ? err.message : "Failed to load room details.";
+        setError(msg);
+      }
     } finally {
       setIsLoading(false);
     }

@@ -166,6 +166,45 @@ export interface Database {
           }
         ];
       };
+      radio_floor_leases: {
+        Row: {
+          room_id: string;
+          speaker_user_id: string | null;
+          speaker_member_id: string | null;
+          participant_identity: string | null;
+          speaker_callsign: string | null;
+          lease_id: string | null;
+          is_transmitting: boolean;
+          acquired_at: string | null;
+          expires_at: string | null;
+          updated_at: string;
+        };
+        Insert: {
+          room_id: string;
+          speaker_user_id?: string | null;
+          speaker_member_id?: string | null;
+          participant_identity?: string | null;
+          speaker_callsign?: string | null;
+          lease_id?: string | null;
+          is_transmitting?: boolean;
+          acquired_at?: string | null;
+          expires_at?: string | null;
+          updated_at?: string;
+        };
+        Update: {
+          room_id?: string;
+          speaker_user_id?: string | null;
+          speaker_member_id?: string | null;
+          participant_identity?: string | null;
+          speaker_callsign?: string | null;
+          lease_id?: string | null;
+          is_transmitting?: boolean;
+          acquired_at?: string | null;
+          expires_at?: string | null;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
     };
     Views: Record<string, never>;
     Functions: {
@@ -259,6 +298,7 @@ export interface Database {
           status: "active" | "closed";
           max_members: number;
           member_count: number;
+          is_removed?: boolean;
           created_at: string;
           updated_at: string;
         } | null;
@@ -280,6 +320,64 @@ export interface Database {
           p_room_id: string;
         };
         Returns: void;
+      };
+      verify_convoy_radio_access: {
+        Args: {
+          p_room_id?: string | null;
+          p_room_code?: string | null;
+        };
+        Returns: {
+          room_id: string;
+          room_code: string;
+          room_name: string;
+          room_status: "active" | "closed";
+          member_id: string;
+          user_id: string;
+          guest_id: string;
+          display_name: string;
+          callsign: string;
+          role: string;
+          vehicle_type: string;
+          participant_identity: string;
+        };
+      };
+      acquire_radio_floor_atomic: {
+        Args: {
+          p_room_id: string;
+          p_ttl_seconds?: number;
+        };
+        Returns: {
+          acquired: boolean;
+          reason?: string;
+          lease_id?: string;
+          participant_identity?: string;
+          evicted_participant_identity?: string | null;
+          lease: Database["public"]["Tables"]["radio_floor_leases"]["Row"];
+        };
+      };
+      renew_radio_floor_atomic: {
+        Args: {
+          p_room_id: string;
+          p_lease_id: string;
+          p_ttl_seconds?: number;
+        };
+        Returns: {
+          renewed: boolean;
+          reason?: string;
+          lease?: Database["public"]["Tables"]["radio_floor_leases"]["Row"];
+        };
+      };
+      release_radio_floor_atomic: {
+        Args: {
+          p_room_id: string;
+          p_lease_id?: string | null;
+        };
+        Returns: {
+          released: boolean;
+          was_idle?: boolean;
+          reason?: string;
+          participant_identity?: string | null;
+        };
       };
     };
   };

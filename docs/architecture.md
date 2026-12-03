@@ -149,17 +149,17 @@ Client boundaries are placed strictly where browser APIs and interaction are req
 
 ---
 
-## 7. Voice Communication Architecture (LiveKit / WebRTC)
+## 7. Voice Communication Architecture (LiveKit / WebRTC — Phase 08 Implemented)
 
-*Target: Phase 08*
+*Phase 08 (Implemented)*
 
-- **Technology:** LiveKit WebRTC SFU (Selective Forwarding Unit).
-- **Topology:** Audio-only SFU room per convoy code.
-- **Push-to-Talk (PTT):**
-  - Half-duplex communication feel with full-duplex underlying WebRTC connectivity.
-  - Microphone tracks are unmuted only while the primary PTT button is held down.
-  - Visual and audio cues (squelch tone / chime) on transmit start and release.
-  - Active speaker indicators broadcast via data channels to highlight talking members on the map and presence list.
+- **Technology:** LiveKit WebRTC SFU (`livekit-client`, `livekit-server-sdk`), audio-only (`TrackSource.MICROPHONE`).
+- **Topology:** Opaque per-convoy LiveKit rooms (`vayro-convoy-<room_uuid>`) with server-derived participant identities (`<room_uuid>:<auth_uid>`).
+- **Trusted Backend & Single-Speaker Floor:**
+  - `/api/radio/token` issues 15-minute read-only tokens (`canPublish: false`) after Supabase auth + `verify_convoy_radio_access`.
+  - `/api/radio/floor` arbitrates a single active speaker per room via PostgreSQL `public.radio_floor_leases` (`FOR UPDATE` + 30s fenced lease) and dynamically toggles `RoomServiceClient.updateParticipant` microphone permissions (revoking expired prior speakers before granting new ones).
+  - `/api/radio/revoke` disconnects kicked members or deletes the LiveKit room upon host closure.
+- **Push-to-Talk UI (`src/features/communication/`):** Explicit mic disclosure before `getUserMedia`, Web Audio chirp + haptic feedback, autoplay unlock (`room.startAudio()`), and immediate release on `pointerup`/`pointercancel`/`blur`/`visibilitychange`/unmount.
 
 ---
 
@@ -176,7 +176,7 @@ Client boundaries are placed strictly where browser APIs and interaction are req
 | Anonymous Guest Onboarding | **Implemented** | Phase 03 |
 | Room Creation & Joining | **Implemented** | Phase 04 |
 | Supabase Backend & RLS | **Implemented** | Phase 05 |
-| Realtime Group Synchronization | Planned | Phase 06 |
-| MapLibre GL JS Convoy Map | Planned | Phase 07 |
-| LiveKit Push-to-Talk Voice | Planned | Phase 08 |
+| Realtime Group Synchronization | **Implemented** | Phase 06 / 06.1 |
+| MapLibre GL JS Convoy Map & Location Audit | **Implemented** | Phase 07 / 07.1 / 07.1.1 |
+| LiveKit Push-to-Talk Voice | **Implemented** | Phase 08 |
 | Service Worker PWA Installation | Planned | Phase 09 |

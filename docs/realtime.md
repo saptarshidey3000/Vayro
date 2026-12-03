@@ -107,6 +107,6 @@ All Realtime logic is modularized in `src/features/rooms/realtime/`:
 
 ## 7. Known Limitations & Future Work
 
-- **Idle Removed Member Detection:** Because RLS immediately revokes event delivery to a removed member at the moment of deletion (preventing data leakage), an idle kicked client sitting untouched discovers their removal on their next action, tab/screen wake, network reconnect, or manual Sync Roster check.
+- **Idle Removed Member Detection:** Because RLS immediately revokes event delivery to a removed member at the moment of deletion (preventing data leakage), an idle kicked client sitting untouched discovers their removal on their next action (including a rejected GPS location upload), tab/screen wake, network reconnect, or manual Sync Roster check. When an active member leaves or is removed, remaining members receive the Phase 06.1 `rooms` `UPDATE` (`member_left`), refresh `members`, and immediately reconcile `useConvoyLocation` against `getRoomLocations` without relying on `DELETE` events on `member_locations`.
 - **Supabase Realtime Free Tier Limits:** Supabase free tier supports up to 200 concurrent Realtime connections.
 - **Offline Mesh Fallback (Future Phase):** Future phases will address cellular dead zones.

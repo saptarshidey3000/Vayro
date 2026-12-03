@@ -13,6 +13,7 @@ import {
   RoomFullError,
   RoomClosedError,
   UnauthorizedHostActionError,
+  MemberRemovedError,
 } from "./room-repository";
 import {
   getSupabaseBrowserClient,
@@ -185,6 +186,7 @@ export class SupabaseRoomRepository implements IRoomRepository {
       hostGuestId: "Host", // Placeholder until joined
       status: publicData.status,
       maxMembers: publicData.max_members,
+      isRemovedByHost: Boolean(publicData.is_removed),
       createdAt: new Date(publicData.created_at).getTime(),
       updatedAt: new Date(publicData.updated_at).getTime(),
     };
@@ -218,7 +220,11 @@ export class SupabaseRoomRepository implements IRoomRepository {
       .eq("room_id", roomId)
       .order("joined_at", { ascending: true });
 
-    if (error || !data) {
+    if (error) {
+      throw new Error(error.message || "Failed to load convoy members.");
+    }
+
+    if (!data) {
       return [];
     }
 
@@ -250,6 +256,9 @@ export class SupabaseRoomRepository implements IRoomRepository {
       }
       if (msg.includes("RoomClosedError")) {
         throw new RoomClosedError();
+      }
+      if (msg.includes("MemberRemovedError")) {
+        throw new MemberRemovedError();
       }
       if (msg.includes("RoomFullError")) {
         throw new RoomFullError(10);
@@ -294,6 +303,20 @@ export class SupabaseRoomRepository implements IRoomRepository {
 
     if (!data) {
       throw new Error("Failed to update room settings.");
+    }
+
+    if (updates.status === "closed" && typeof window !== "undefined") {
+      void supabase.auth.getSession().then(({ data: sessionData }) => {
+        const token = sessionData.session?.access_token;
+        return fetch("/api/radio/revoke", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ action: "close_room", roomId }),
+        });
+      }).catch(() => {});
     }
 
     return mapRoomRowToEntity(data as RoomRow, requesterGuestId);
@@ -386,6 +409,24 @@ export class SupabaseRoomRepository implements IRoomRepository {
         throw new UnauthorizedHostActionError("remove a crew member");
       }
       throw new Error(error.message);
+    }
+
+    if (typeof window !== "undefined") {
+      void supabase.auth.getSession().then(({ data: sessionData }) => {
+        const token = sessionData.session?.access_token;
+        return fetch("/api/radio/revoke", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            action: "kick_member",
+            roomId,
+            targetUserId: targetRow.user_id,
+          }),
+        });
+      }).catch(() => {});
     }
   }
 

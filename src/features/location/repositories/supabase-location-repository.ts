@@ -14,6 +14,8 @@ type MemberLocationRow = Database["public"]["Tables"]["member_locations"]["Row"]
  * Maps a Supabase `member_locations` row to the domain `MemberLocation` entity.
  */
 export function mapMemberLocationRowToEntity(row: MemberLocationRow): MemberLocation {
+  const parsedRecorded = new Date(row.recorded_at).getTime();
+  const parsedUpdated = new Date(row.updated_at).getTime();
   return {
     id: row.id,
     roomId: row.room_id,
@@ -25,8 +27,8 @@ export function mapMemberLocationRowToEntity(row: MemberLocationRow): MemberLoca
     heading: row.heading,
     speed: row.speed,
     isSharing: Boolean(row.is_sharing),
-    recordedAt: new Date(row.recorded_at).getTime(),
-    updatedAt: new Date(row.updated_at).getTime(),
+    recordedAt: Number.isFinite(parsedRecorded) ? parsedRecorded : 0,
+    updatedAt: Number.isFinite(parsedUpdated) ? parsedUpdated : 0,
   };
 }
 
@@ -98,7 +100,11 @@ export class SupabaseLocationRepository implements ILocationRepository {
       .eq("room_id", roomId)
       .eq("is_sharing", true);
 
-    if (error || !data) {
+    if (error) {
+      throw new Error(error.message || "Failed to fetch convoy locations.");
+    }
+
+    if (!data) {
       return [];
     }
 

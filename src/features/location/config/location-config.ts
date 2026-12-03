@@ -144,3 +144,12 @@ export function saveCachedRoomViewport(roomCode: string, vp: CachedViewport): vo
     // Ignore storage quota errors
   }
 }
+
+export function clearCachedRoomViewport(roomCode: string): void {
+  if (typeof window === "undefined" || !roomCode) return;
+  try {
+    window.sessionStorage.removeItem(`vayro_map_vp:${roomCode.toUpperCase()}`);
+  } catch {
+    // Ignore storage access errors
+  }
+}

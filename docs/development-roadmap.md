@@ -15,9 +15,9 @@
 | **Phase 03** | **Welcome Screen & Guest Onboarding** | **Completed** | Frictionless entry, callsign selection, avatar colors, guest profile store, radar visual. |
 | **Phase 04** | **Room Creation & Joining** | **Completed** | 6-character room codes, shareable invites, room lobbies, member role management. |
 | **Phase 05** | **Supabase Integration** | **Completed** | PostgreSQL schema, Row Level Security policies, database migrations, atomic RPCs. |
-| **Phase 06** | **Live Group Synchronization** | Pending | Realtime presence, member connection states, transient telemetry broadcasts. |
-| **Phase 07** | **Live Location Tracking & Maps** | Pending | Geolocation API sampling, MapLibre GL JS vector maps, convoy pins, separation distances. |
-| **Phase 08** | **Push-to-Talk Communication** | Pending | LiveKit WebRTC audio rooms, PTT hold-to-talk controls, speaker audio squelch. |
+| **Phase 06** | **Live Group Synchronization** | **Completed** | RLS-gated `rooms` sync signals, monotonic revisions, reconnection & reconciliation. |
+| **Phase 07** | **Live Location Tracking & Maps** | **Completed** | Consent-first Geolocation, MapLibre GL JS vector maps, Phase 07.1 security & cleanup hardening. |
+| **Phase 08** | **Push-to-Talk Communication** | **Completed** | LiveKit WebRTC audio rooms, DB-backed single-speaker floor leases, PTT controls & speaker HUD. |
 | **Phase 09** | **PWA Implementation** | Pending | Web App Manifest, Service Worker caching, offline shell, home screen installation. |
 | **Phase 10** | **Integration & Optimization** | Pending | Battery conservation, low-bandwidth resilience, orientation-aware automotive UI. |
 | **Phase 11** | **Security & Testing** | Pending | RLS security audit, end-to-end integration tests, mobile browser QA matrix. |
@@ -106,12 +106,14 @@
 - [x] Dedicated `/room/[code]/map` experience (`ConvoyMapView`) with mobile-first bottom telemetry panel, `LocationStatusIndicator`, `MemberLocationCard`, and lobby navigation bridge.
 - [x] Freshness categorization (`FRESH`, `DELAYED`, `STALE`, `UNAVAILABLE`) distinct from Realtime connection status.
 - [x] Automated unit, security, lifecycle, and static verification suite (`location-tracking.test.mjs`) + TypeScript, ESLint, and Next.js production build verified.
+- [x] **Phase 07.1 & 07.1.1 Security, Cleanup & Concurrency Audits:** Migrations `000008`–`000009` (`room_kicked_users` rejoin block, terminal room closure, `FOR SHARE` room-row lock preventing closure write-skew, stale/out-of-order GPS rejection), `useConvoyLocation` stale-async & sign-out/unmount guards, and active-member location reconciliation.
 
-### Phase 08: Push-to-Talk Communication
-- LiveKit audio room integration over WebRTC SFU.
-- Large, tactile PTT button with active state haptic/audio feedback.
-- Half-duplex simulated communication with low-latency delivery.
-- Active speaker visual highlighting on the map and crew list.
+### Phase 08: Push-to-Talk Communication (Completed)
+- [x] Trusted Next.js Route Handlers (`/api/radio/token`, `/api/radio/floor`, `/api/radio/revoke`) verifying Supabase user identity and active room membership without exposing LiveKit secrets.
+- [x] PostgreSQL atomic speaking-floor lease (`supabase/migrations/20261129000010_radio_speaking_floor.sql`) enforcing one speaker at a time with `FOR UPDATE` locking, fenced `lease_id` renewal/release, and cleanup triggers on member deletion/room closure.
+- [x] Dynamic LiveKit `RoomServiceClient.updateParticipant` permission switching (revoking expired prior speakers before granting new ones; clients join with `canPublish: false`).
+- [x] Tactile mobile-first `PushToTalkButton`, explicit microphone consent disclosure, autoplay audio unlock (`room.startAudio()`), `CrewRadioView` (`/room/[code]/radio`), Lobby integration, and Convoy Map Crew Radio drawer.
+- [x] Automated unit, mocked LiveKit/concurrency, and static security verification suite (`crew-radio.test.mjs`) + TypeScript, ESLint, and Next.js production build verified.
 
 ### Phase 09: PWA Implementation
 - Web App Manifest configuration with standalone display mode.

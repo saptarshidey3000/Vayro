@@ -34,6 +34,7 @@ import {
   RotateCw,
   X,
   Map as MapIcon,
+  Radio,
 } from "lucide-react";
 
 interface PageProps {
@@ -114,8 +115,10 @@ export default function RoomLobbyPage({ params }: PageProps) {
         roomService
           .joinRoom(code, activeProfile)
           .then(() => refresh())
-          .catch(() => {
-            // Handled by room state error
+          .catch((err) => {
+            if (!isCancelled && err instanceof Error && err.name === "MemberRemovedError") {
+              void refresh();
+            }
           })
           .finally(() => {
             if (!isCancelled) setIsAutoJoining(false);
@@ -541,6 +544,34 @@ export default function RoomLobbyPage({ params }: PageProps) {
             </Link>
           </Card>
 
+          {/* Crew Radio Push-to-Talk Entry Card */}
+          <Card className="p-4 border-info/30 bg-surface-elevated/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="h-11 w-11 rounded-xl bg-info/15 border border-info/40 flex items-center justify-center text-info shrink-0">
+                <Radio className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-foreground truncate">
+                  Crew Radio • Push-to-Talk
+                </h2>
+                <p className="text-[11px] text-muted-foreground truncate">
+                  Half-duplex LiveKit voice channel with single-speaker floor lock.
+                </p>
+              </div>
+            </div>
+
+            <Link href={`/room/${room.code}/radio`} className="w-full sm:w-auto shrink-0">
+              <Button
+                size="lg"
+                variant="outline"
+                className="w-full sm:w-auto min-h-[48px] font-bold border-info/40 hover:bg-info/10"
+                leftIcon={<Radio className="h-4 w-4 text-info" />}
+              >
+                Open Crew Radio
+              </Button>
+            </Link>
+          </Card>
+
           {/* Crew Roster */}
           <div className="space-y-3">
             <div className="flex items-center justify-between px-1">
@@ -912,11 +943,11 @@ export default function RoomLobbyPage({ params }: PageProps) {
               </div>
               <p className="text-muted-foreground leading-relaxed">
                 Proceed to the <strong>Live Convoy Map</strong> to view crew positions,
-                straight-line distances, freshness indicators, and opt into GPS sharing.
-                Voice Push-to-Talk arrives in <strong>Phase 08</strong>.
+                straight-line distances, freshness indicators, and opt into GPS sharing—or open{" "}
+                <strong>Crew Radio</strong> for live Push-to-Talk voice.
               </p>
               <div className="pt-2 flex items-center gap-2 text-[11px] font-mono text-primary">
-                <span>STATUS: LIVE CONVOY MAP READY</span>
+                <span>STATUS: CONVOY MAP & CREW RADIO READY</span>
               </div>
             </Card>
 
@@ -925,9 +956,13 @@ export default function RoomLobbyPage({ params }: PageProps) {
                 variant="outline"
                 size="lg"
                 className="w-full sm:flex-1 min-h-[48px]"
-                onClick={() => setShowLaunchModal(false)}
+                onClick={() => {
+                  setShowLaunchModal(false);
+                  router.push(`/room/${room.code}/radio`);
+                }}
+                leftIcon={<Radio className="h-4 w-4 text-info" />}
               >
-                Return to Lobby
+                Crew Radio
               </Button>
               <Button
                 size="lg"

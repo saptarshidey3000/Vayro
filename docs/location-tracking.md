@@ -60,12 +60,19 @@ We selected a dedicated latest-state PostgreSQL table (`public.member_locations`
 
 ---
 
-## 4. Database Schema & Migration
+## 4. Database Schema, Cleanup & Phase 07.1 Hardening
 
-Applied via [supabase/migrations/20261129000007_member_locations.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000007_member_locations.sql):
+Applied via [supabase/migrations/20261129000007_member_locations.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000007_member_locations.sql), [supabase/migrations/20261129000008_location_security_audit_fixes.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000008_location_security_audit_fixes.sql), and [supabase/migrations/20261129000009_fix_location_room_share_lock.sql](file:///c:/Users/sapta/OneDrive/Desktop/Project/Vayro/supabase/migrations/20261129000009_fix_location_room_share_lock.sql):
 - Table `public.member_locations` with WGS84 range, accuracy (`0..5000 m`), heading (`0..360°`), and speed (`0..150 m/s`) check constraints.
-- RPCs `upsert_member_location_atomic` (validates NaN/Infinity/bounds) and `clear_member_location_atomic`.
-- Publication registration in `supabase_realtime` with `REPLICA IDENTITY DEFAULT`.
+- Private table `public.room_kicked_users` (RLS enabled, all privileges revoked from `PUBLIC`, `anon`, and `authenticated`) populated by `remove_member_atomic`, checked by `join_room_atomic` (`MemberRemovedError`), and exposed as a caller-only `is_removed` boolean in `get_room_by_code_public` so removed members cannot auto-rejoin on reload.
+- `upsert_member_location_atomic` acquires `FOR SHARE` on `public.rooms` (conflicting with both `FOR NO KEY UPDATE` and `FOR UPDATE` room-closure updates while allowing concurrent `FOR SHARE` writers), verifies `v_room.status = 'closed'` after acquiring the lock, rejects location replays older than 5 minutes (`StaleCoordinateError`), and ignores out-of-order writes whose `recorded_at` is older than the currently sharing coordinate.
+- `update_room_settings` enforces terminal room closure (`RoomClosedError` if already `'closed'`), preventing reactivation or retroactive exposure, while `purge_locations_on_room_close` clears `member_locations` on closure or transition out of closed state.
+- Publication registration in `supabase_realtime` (`INSERT` and `UPDATE` only; `REPLICA IDENTITY DEFAULT`).
+
+### Client Lifecycle, Reconciliation & Cleanup (`useConvoyLocation`):
+- **Member Removal Synchronization (No `DELETE` Events):** When a member leaves or is removed, Phase 06.1 `rooms` `UPDATE` sync signals refresh `members` in `useRoom`. `useConvoyLocation` immediately strips non-members from `locationsByMemberId`, reconciles authoritative locations via `getRoomLocations` (discarding out-of-order async responses via `fetchSeqRef`), and clears `activeSelectedMember` and `sessionStorage` room viewport state (`vayro_map_vp:<CODE>`).
+- **Removed / Closed Rejection Handling:** If an active GPS upload fails with `UnauthorizedLocationActionError`, `RoomClosedError`, `RoomNotFoundError`, or `Authentication required`, `useConvoyLocation` immediately stops `watchPosition`, clears locations, unsubscribes `LocationChannelManager`, and invokes `useRoom.refresh()`.
+- **Stop Sharing, Unmount & Sign-Out:** Stopping sharing increments `sharingSessionSeqRef` (preventing in-flight uploads from restoring markers), stops the GPS watcher, clears local marker state, and scrubs server coordinates via `clear_member_location_atomic`. Unmounting `/room/[code]/map` while sharing fires a cleanup scrub, and `onAuthStateChange` (`SIGNED_OUT`) immediately terminates watchers and subscriptions.
 
 ---
 
@@ -118,12 +125,36 @@ NEXT_PUBLIC_MAP_STYLE_URL=
 
 ---
 
-## 8. Manual Live Testing Instructions
+## 8. Manual Two-Device Verification Checklist (Requires Live Supabase + Two Sessions)
 
-1. Run Migration 7 (`20261129000007_member_locations.sql`) in the Supabase Dashboard SQL Editor.
-2. Optionally set `NEXT_PUBLIC_MAP_STYLE_URL` in `.env.local` with your dark MapLibre style JSON URL and restart Next.js.
-3. Open two separate authenticated browser sessions/devices (e.g., Desktop + Smartphone on HTTPS/localhost):
-   - Create a room on Device A and open `/room/[code]/map`.
-   - Join the room on Device B and open `/room/[code]/map`.
-   - Tap **Start Location Sharing** -> **Start Location Sharing** in the consent modal on both devices.
-   - Verify markers appear automatically, distances calculate accurately, tapping a marker updates `MemberLocationCard`, and tapping **Stop Sharing** removes the marker cleanly across devices.
+> [!IMPORTANT]
+> Run Migrations `000001` through `000009` in Supabase SQL Editor and verify Anonymous Sign-In + `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` are active in `.env.local` before executing these physical/two-session tests.
+
+### Test 1 — Normal Sharing (Two Authenticated Sessions)
+1. Device A creates a room and navigates to `/room/[code]/map`.
+2. Device B (separate device or private browser profile) joins with the room code and opens `/room/[code]/map`.
+3. On both devices, tap **Share Live** → confirm **Start Location Sharing** in the consent modal and grant browser geolocation permission.
+4. **Expected:** Both markers (`YOU` blue puck + crew avatar pin) appear on both maps without refreshing, and `MemberLocationCard` shows live Haversine distance and freshness.
+
+### Test 2 — Member Removal (Host Kick)
+1. With Device A (host) and Device B both sharing GPS on `/room/[code]/map`, Device A returns to the Lobby (`/room/[code]`) and removes Device B (or removes from another host session).
+2. **Expected:**
+   - Device B disappears from Device A's map automatically via room sync + location reconciliation (no manual refresh, no `DELETE` event subscription).
+   - On Device B's next GPS ping or tab focus/refresh, Device B sees **Access Revoked**, its GPS watcher stops, it cannot write or read room locations, and refreshing `/room/[code]` does **not** auto-rejoin (`MemberRemovedError`).
+
+### Test 3 — Manual Stop Sharing
+1. With both devices sharing on `/room/[code]/map`, tap **Stop** on Device B.
+2. **Expected:** Device B clears its GPS watcher immediately, removes its local `YOU` marker, and Device A automatically removes Device B's marker via the RLS-gated `UPDATE` (`is_sharing = false`) without deleting the membership.
+
+### Test 4 — Room Closure
+1. While members are sharing GPS on `/room/[code]/map`, Host closes the convoy from Lobby **Settings → Close Convoy**.
+2. **Expected:** Remaining devices automatically transition to **Convoy Concluded**, stop GPS watchers and Realtime channels, purge active markers, and reject any further location writes or room reopen attempts (`RoomClosedError`).
+
+### Test 5 — Network Interruption & Reconnection
+1. Temporarily switch Device B offline (Airplane Mode or DevTools Offline) while Device A either removes a member or toggles location sharing.
+2. Restore network connectivity on Device B.
+3. **Expected:** `LocationChannelManager` & `RoomChannelManager` reconnect automatically (`LIVE SYNC`) and reconcile to the latest authoritative database state without duplicate subscriptions or stale markers.
+
+### Test 6 — Cross-Room Isolation
+1. Create two independent rooms (`Room 1` on Device A, `Room 2` on Device B) and enable GPS sharing in both.
+2. **Expected:** Neither device receives Realtime payloads or `SELECT` rows for the other room.
