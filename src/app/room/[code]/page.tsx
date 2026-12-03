@@ -552,10 +552,10 @@ export default function RoomLobbyPage({ params }: PageProps) {
               </div>
               <div className="min-w-0">
                 <h2 className="text-sm font-bold text-foreground truncate">
-                  Crew Radio • Push-to-Talk
+                  Walkie-Talkie • Crew Radio
                 </h2>
                 <p className="text-[11px] text-muted-foreground truncate">
-                  Half-duplex LiveKit voice channel with single-speaker floor lock.
+                  Instant group voice channel — press & hold to talk.
                 </p>
               </div>
             </div>

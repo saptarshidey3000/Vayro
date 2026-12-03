@@ -75,14 +75,13 @@ LIVEKIT_API_SECRET=your-livekit-api-secret
 > [!IMPORTANT]
 > Requires Migrations `000001`–`000010` applied in Supabase **and** valid `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET` configured in `.env.local`.
 
-1. **Connect & Listen (Two Devices):**
-   - Device A creates a convoy room and opens **Crew Radio** (`/room/[code]/radio`).
-   - Device B joins with the code and opens **Crew Radio**.
-   - Tap **Connect Radio** on both devices (and **Tap to Enable Audio** if prompted on mobile).
-   - Confirm both show `RADIO LIVE` and `2 online`.
+1. **Auto-Tuned Group Channel (Two Devices):**
+   - Device A creates a convoy room and opens **Walkie-Talkie** (`/room/[code]/radio`) or **Live Convoy Map** (`/room/[code]/map`).
+   - Device B joins with the code and opens **Walkie-Talkie** or **Live Convoy Map**.
+   - Confirm both automatically tune in (`CH 01 LIVE` / `RADIO LIVE`) with zero manual connect step.
 2. **Transmit & Hear Audio:**
-   - Device A presses and holds **PTT**, grants microphone permission on the consent modal, then holds **PTT** again until `TRANSMITTING` (`LIVE TX`).
-   - Speak cleanly; verify Device B hears live audio, sees Device A in `ActiveSpeaker`, and sees **CHANNEL BUSY** on its PTT button.
+   - Device A presses and holds **HOLD PTT / HOLD TO TALK**, grants microphone permission on the consent modal, then holds **PTT** again until `TRANSMITTING` (`LIVE TX` / `TALKING`).
+   - Speak cleanly; verify Device B hears live audio, sees Device A in `ActiveSpeaker` (or the map's speaker badge), and sees **CHANNEL BUSY** on its PTT button.
    - Verify Device B cannot acquire the floor while Device A is holding PTT.
 3. **Release & Turn-Taking:**
    - Device A releases PTT -> status returns to `IDLE` (`CHANNEL CLEAR`), microphone LED turns off.

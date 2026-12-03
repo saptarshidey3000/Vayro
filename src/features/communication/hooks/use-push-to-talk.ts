@@ -266,9 +266,12 @@ export function usePushToTalk({
     }
 
     if (ctx.connectionStatus !== "CONNECTED" || !roomRef.current) {
-      setLastError("Connect to Crew Radio before transmitting.");
+      setLastError("Walkie-talkie channel is still tuning in. Try again in a moment.");
       return;
     }
+
+    // Unlock browser WebRTC audio playback on this explicit user gesture
+    void roomRef.current.startAudio().catch(() => {});
 
     // Prevent duplicate concurrent floor requests
     if (isPressedRef.current || activeLeaseIdRef.current) {

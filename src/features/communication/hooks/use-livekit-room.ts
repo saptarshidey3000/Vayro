@@ -53,7 +53,7 @@ export function useLivekitRoom({
   roomStatus,
   currentMember,
   isRemoved = false,
-  autoConnect = false,
+  autoConnect = true,
   onAccessRevokedOrClosed,
 }: UseLivekitRoomOptions): UseLivekitRoomReturn {
   const [connectionStatus, setConnectionStatus] =

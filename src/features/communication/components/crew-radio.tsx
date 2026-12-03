@@ -23,9 +23,8 @@ import {
   CheckCircle2,
   Map as MapIcon,
   Mic,
-  PhoneOff,
-  Power,
   Radio,
+  RotateCw,
   ShieldAlert,
   ShieldCheck,
   X,
@@ -54,7 +53,7 @@ export function CrewRadio({
   currentMember,
   isRemoved = false,
   compact = false,
-  autoConnect = false,
+  autoConnect = true,
   onAccessRevokedOrClosed,
   onClose,
 }: CrewRadioProps) {
@@ -67,7 +66,6 @@ export function CrewRadio({
     canPlaybackAudio,
     lastError: radioError,
     connect,
-    disconnect,
     enableAudioPlayback,
     refreshFloor,
   } = useLivekitRoom({
@@ -105,49 +103,35 @@ export function CrewRadio({
   });
 
   const isConnected = connectionStatus === "CONNECTED";
-  const isBusyConnecting =
-    connectionStatus === "CONNECTING" || connectionStatus === "RECONNECTING";
   const combinedError = pttError || radioError;
 
   return (
     <div className="space-y-4">
-      {/* Radio Header Bar */}
+      {/* Walkie-Talkie Channel Header */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <Radio className="h-4 w-4 text-primary shrink-0" />
             <h2 className="font-bold text-sm sm:text-base text-foreground truncate">
-              {roomName} • Crew Radio
+              {roomName} • Walkie-Talkie
             </h2>
           </div>
           <p className="text-[11px] font-mono text-muted-foreground mt-0.5">
-            {roomCode} • CH 01 CONVOY VOICE
+            {roomCode} • CH 01 GROUP CHANNEL
           </p>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {isConnected ? (
+          {(connectionStatus === "ERROR" || connectionStatus === "DISCONNECTED") && (
             <Button
               type="button"
               size="sm"
               variant="outline"
-              onClick={disconnect}
-              className="min-h-[44px] border-destructive/40 text-destructive hover:bg-destructive/10 text-xs font-mono font-bold"
-              leftIcon={<PhoneOff className="h-4 w-4" />}
-            >
-              Disconnect
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              loading={isBusyConnecting}
-              disabled={connectionStatus === "NOT_CONFIGURED"}
               onClick={() => void connect()}
-              className="min-h-[44px] text-xs font-mono font-bold shadow-glow"
-              leftIcon={<Power className="h-4 w-4" />}
+              className="min-h-[44px] text-xs font-mono font-bold"
+              leftIcon={<RotateCw className="h-4 w-4" />}
             >
-              Connect Radio
+              Retry
             </Button>
           )}
 

@@ -21,17 +21,25 @@ import {
   formatSpeed,
 } from "../utils/geo";
 import { resolveMapStyle, clearCachedRoomViewport } from "../config/location-config";
-import { CrewRadio } from "@/features/communication/components/crew-radio";
+import {
+  useLivekitRoom,
+  usePushToTalk,
+  PushToTalkButton,
+} from "@/features/communication";
 import {
   ArrowLeft,
   CheckCircle2,
   Gauge,
+  Mic,
   Navigation,
   Radio,
   RotateCw,
   ShieldAlert,
+  ShieldCheck,
   Square,
   Users,
+  VolumeX,
+  X,
 } from "lucide-react";
 
 export interface ConvoyMapViewProps {
@@ -81,13 +89,56 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
     },
   });
 
+  const {
+    roomRef: radioRoomRef,
+    connectionStatus: radioConnectionStatus,
+    floorState: radioFloorState,
+    canPlaybackAudio: canPlaybackRadioAudio,
+    enableAudioPlayback: enableRadioAudioPlayback,
+    refreshFloor: refreshRadioFloor,
+  } = useLivekitRoom({
+    roomId: room?.id || null,
+    roomCode: room?.code || code,
+    roomStatus: room?.status,
+    members,
+    currentMember,
+    isRemoved,
+    autoConnect: true,
+    onAccessRevokedOrClosed: () => {
+      void refresh();
+    },
+  });
+
+  const {
+    pttState,
+    showMicConsent,
+    lastError: pttError,
+    startTalking,
+    stopTalking,
+    requestMicPermission,
+    dismissMicConsent,
+    clearError: clearPttError,
+  } = usePushToTalk({
+    roomId: room?.id || null,
+    roomStatus: room?.status,
+    isRemoved,
+    roomRef: radioRoomRef,
+    connectionStatus: radioConnectionStatus,
+    floorState: radioFloorState,
+    localMemberId: currentMember?.id || null,
+    localCallsign: currentMember?.displayName || null,
+    onRefreshFloor: refreshRadioFloor,
+    onAccessRevokedOrClosed: () => {
+      void refresh();
+    },
+  });
+
   const [selectedMemberId, setSelectedMemberId] = React.useState<string | null>(null);
   const [focusRequest, setFocusRequest] = React.useState<{
     memberId: string;
     nonce: number;
   } | null>(null);
   const [showConsentModal, setShowConsentModal] = React.useState<boolean>(false);
-  const [showRadioDrawer, setShowRadioDrawer] = React.useState<boolean>(false);
 
   React.useEffect(() => {
     hydrate();
@@ -407,6 +458,98 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
             />
           )}
 
+          {/* Slim Telemetry & Live Walkie-Talkie Status Strip */}
+          <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-xl border border-border bg-surface-elevated text-foreground font-bold tabular-nums">
+                <Users className="h-3.5 w-3.5 text-primary shrink-0" />
+                {locations.length}/{members.length}
+              </span>
+
+              {isCurrentlySharing && (
+                <span
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-xl border border-border bg-surface-elevated text-foreground font-bold tabular-nums whitespace-nowrap"
+                  title="Current GPS speed"
+                >
+                  <Gauge className="h-3.5 w-3.5 text-primary shrink-0" />
+                  {formatSpeed(myLocation?.speed)}
+                </span>
+              )}
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-11 w-11 rounded-xl shrink-0"
+                onClick={() => {
+                  void refresh();
+                  void refreshLocations();
+                }}
+                title="Refresh convoy locations"
+                aria-label="Refresh convoy locations"
+              >
+                <RotateCw className="h-4 w-4" />
+              </Button>
+            </div>
+
+            <div className="flex items-center gap-1.5 min-w-0">
+              {radioConnectionStatus === "CONNECTED" && !canPlaybackRadioAudio && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void enableRadioAudioPlayback()}
+                  className="min-h-[44px] border-warning/60 bg-warning/15 text-warning text-[11px] font-mono font-bold px-2.5"
+                  leftIcon={<VolumeX className="h-3.5 w-3.5" />}
+                >
+                  Enable Audio
+                </Button>
+              )}
+
+              <Link
+                href={`/room/${room.code}/radio`}
+                className={`min-h-[44px] inline-flex items-center gap-1.5 px-2.5 rounded-xl border text-[11px] font-mono font-bold truncate max-w-[165px] transition-colors ${
+                  radioFloorState?.isTransmitting
+                    ? radioFloorState.speakerMemberId === currentMember.id
+                      ? "border-primary/60 bg-primary/15 text-primary"
+                      : "border-warning/60 bg-warning/15 text-warning"
+                    : "border-border bg-surface-elevated text-muted-foreground hover:text-foreground"
+                }`}
+                title="Open full-screen Walkie-Talkie"
+              >
+                <Radio
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    radioFloorState?.isTransmitting ? "animate-pulse" : "text-primary"
+                  }`}
+                />
+                <span className="truncate">
+                  {radioFloorState?.isTransmitting
+                    ? radioFloorState.speakerMemberId === currentMember.id
+                      ? "TX LIVE"
+                      : `${radioFloorState.speakerCallsign} talking`
+                    : radioConnectionStatus === "CONNECTED"
+                    ? "CH 01 LIVE"
+                    : radioConnectionStatus === "NOT_CONFIGURED"
+                    ? "RADIO UNSET"
+                    : "WALKIE"}
+                </span>
+              </Link>
+            </div>
+          </div>
+
+          {pttError && (
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border border-destructive/40 bg-destructive/10 text-[11px] text-destructive">
+              <span className="truncate">{pttError}</span>
+              <button
+                type="button"
+                onClick={clearPttError}
+                className="min-h-[36px] px-1.5 font-mono font-bold uppercase text-[10px] shrink-0"
+              >
+                OK
+              </button>
+            </div>
+          )}
+
           {/* Horizontal Quick Member Selector Pills (tap sharing driver to pan & inspect) */}
           {members.length > 0 && (
             <div className="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar">
@@ -415,6 +558,9 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
                 const isSharingMember = Boolean(loc?.isSharing);
                 const isSelf = m.id === currentMember.id;
                 const isSelected = m.id === activeSelectedMember?.id;
+                const isSpeaking = Boolean(
+                  radioFloorState?.isTransmitting && radioFloorState.speakerMemberId === m.id
+                );
                 const dist =
                   !isSelf &&
                   myLocation &&
@@ -443,7 +589,9 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
                       }
                     }}
                     className={`min-h-[44px] shrink-0 inline-flex items-center gap-2 px-3 rounded-2xl border text-xs font-mono transition-colors ${
-                      !isSharingMember
+                      isSpeaking
+                        ? "border-warning bg-warning/15 text-foreground"
+                        : !isSharingMember
                         ? "border-border/60 bg-surface-elevated/45 text-muted-foreground/70 cursor-not-allowed"
                         : isSelected
                         ? "border-primary bg-primary/15 text-foreground"
@@ -451,9 +599,13 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
                     }`}
                   >
                     <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                        isSpeaking ? "animate-ping" : ""
+                      }`}
                       style={{
-                        backgroundColor: isSharingMember
+                        backgroundColor: isSpeaking
+                          ? "#F0B65B"
+                          : isSharingMember
                           ? isSelf
                             ? "#3B82F6"
                             : m.avatarColor || "#36C995"
@@ -463,10 +615,13 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
                     <span className="font-bold text-foreground truncate max-w-[96px]">
                       {isSelf ? "YOU" : m.displayName}
                     </span>
-                    {isSharingMember && dist && (
+                    {isSpeaking && (
+                      <Mic className="h-3 w-3 text-warning shrink-0" />
+                    )}
+                    {isSharingMember && dist && !isSpeaking && (
                       <span className="text-[10px] text-primary tabular-nums">{dist}</span>
                     )}
-                    {!isSharingMember && (
+                    {!isSharingMember && !isSpeaking && (
                       <span className="text-[10px] text-muted-foreground/70">OFF</span>
                     )}
                   </button>
@@ -475,56 +630,8 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
             </div>
           )}
 
-          {/* Primary Driver Action Bar */}
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <div className="h-11 px-2.5 rounded-2xl border border-border bg-surface-elevated flex items-center gap-1.5 text-xs font-mono">
-                <Users className="h-4 w-4 text-primary shrink-0" />
-                <span className="font-bold text-foreground tabular-nums">
-                  {locations.length}/{members.length}
-                </span>
-              </div>
-
-              {isCurrentlySharing && (
-                <div
-                  className="h-11 px-2.5 rounded-2xl border border-border bg-surface-elevated flex items-center gap-1.5 text-xs font-mono"
-                  title="Current GPS speed"
-                >
-                  <Gauge className="h-3.5 w-3.5 text-primary shrink-0" />
-                  <span className="font-bold text-foreground tabular-nums whitespace-nowrap">
-                    {formatSpeed(myLocation?.speed)}
-                  </span>
-                </div>
-              )}
-
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                className="h-11 w-11 rounded-2xl shrink-0"
-                onClick={() => {
-                  void refresh();
-                  void refreshLocations();
-                }}
-                title="Refresh convoy locations"
-                aria-label="Refresh convoy locations"
-              >
-                <RotateCw className="h-4 w-4" />
-              </Button>
-
-              <Button
-                type="button"
-                variant={showRadioDrawer ? "default" : "outline"}
-                size="icon"
-                className="h-11 w-11 rounded-2xl shrink-0"
-                onClick={() => setShowRadioDrawer((v) => !v)}
-                title="Toggle Crew Radio Push-to-Talk"
-                aria-label="Toggle Crew Radio"
-              >
-                <Radio className="h-4 w-4" />
-              </Button>
-            </div>
-
+          {/* Thumb-Friendly Action Bar: Share GPS + Direct Walkie-Talkie Hold PTT */}
+          <div className="flex items-center gap-2">
             <Button
               type="button"
               size="lg"
@@ -539,31 +646,77 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
                 )
               }
             >
-              {isCurrentlySharing ? "Stop" : "Share Live"}
+              {isCurrentlySharing ? "Stop GPS" : "Share GPS"}
             </Button>
+
+            <PushToTalkButton
+              variant="pill"
+              state={pttState}
+              connectionStatus={radioConnectionStatus}
+              activeSpeakerName={radioFloorState?.speakerCallsign}
+              onPressStart={startTalking}
+              onPressEnd={stopTalking}
+              className="flex-1"
+            />
           </div>
         </div>
       </section>
 
-      {/* Crew Radio Overlay Drawer */}
-      {showRadioDrawer && (
-        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center p-2.5 sm:p-4 bg-background/70 backdrop-blur-sm">
-          <Card className="w-full max-w-md max-h-[88dvh] overflow-y-auto p-4 border-border bg-surface/95 backdrop-blur-xl rounded-3xl shadow-2xl">
-            <CrewRadio
-              roomId={room.id}
-              roomCode={room.code}
-              roomName={room.name}
-              roomStatus={room.status}
-              members={members}
-              currentMember={currentMember}
-              isRemoved={isRemoved}
-              compact
-              onAccessRevokedOrClosed={() => {
-                setShowRadioDrawer(false);
-                void refresh();
-              }}
-              onClose={() => setShowRadioDrawer(false)}
-            />
+      {/* Explicit Microphone Consent Modal */}
+      {showMicConsent && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm">
+          <Card className="max-w-md w-full p-5 sm:p-6 border-primary/40 bg-surface-elevated space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="h-10 w-10 rounded-full bg-primary/15 border border-primary/40 flex items-center justify-center text-primary shrink-0">
+                  <Mic className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-base text-foreground">
+                    Enable Walkie-Talkie Mic
+                  </h3>
+                  <p className="text-[11px] font-mono text-primary">
+                    HALF-DUPLEX GROUP VOICE
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={dismissMicConsent}
+                className="min-h-[44px] min-w-[44px] -mr-2 -mt-2 flex items-center justify-center rounded-xl text-muted-foreground hover:text-foreground"
+                aria-label="Close microphone consent"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-2 text-xs text-muted-foreground leading-relaxed">
+              <div className="flex items-start gap-2">
+                <ShieldCheck className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                <p>
+                  Microphone audio is live-only while holding PTT and is never recorded.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="lg"
+                className="w-full sm:flex-1 min-h-[48px]"
+                onClick={dismissMicConsent}
+              >
+                Not Now
+              </Button>
+              <Button
+                type="button"
+                size="lg"
+                className="w-full sm:flex-1 min-h-[48px] font-bold shadow-glow"
+                onClick={() => void requestMicPermission()}
+                leftIcon={<Mic className="h-4 w-4" />}
+              >
+                Allow Microphone
+              </Button>
+            </div>
           </Card>
         </div>
       )}

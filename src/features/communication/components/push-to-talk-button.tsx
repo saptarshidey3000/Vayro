@@ -13,6 +13,7 @@ export interface PushToTalkButtonProps {
   onPressEnd: () => void;
   disabled?: boolean;
   compact?: boolean;
+  variant?: "circle" | "pill";
   className?: string;
 }
 
@@ -24,9 +25,12 @@ export function PushToTalkButton({
   onPressEnd,
   disabled = false,
   compact = false,
+  variant = "circle",
   className,
 }: PushToTalkButtonProps) {
   const isConnected = connectionStatus === "CONNECTED";
+  const isConnecting =
+    connectionStatus === "CONNECTING" || connectionStatus === "RECONNECTING";
   const isInteractive = !disabled && isConnected;
   const isTransmitting = state === "TRANSMITTING";
   const isRequesting = state === "REQUESTING";
@@ -35,31 +39,39 @@ export function PushToTalkButton({
   const isError = state === "ERROR";
 
   const label = !isConnected
-    ? "CONNECT RADIO"
+    ? connectionStatus === "NOT_CONFIGURED"
+      ? "RADIO UNSET"
+      : isConnecting
+      ? "TUNING..."
+      : "RADIO STANDBY"
     : isTransmitting
     ? "TRANSMITTING"
     : isRequesting
-    ? "REQUESTING CHANNEL"
+    ? "REQUESTING..."
     : isReleasing
     ? "RELEASING..."
     : isBusy
     ? "CHANNEL BUSY"
     : isError
-    ? "RETRY CHANNEL"
+    ? "RETRY TALK"
     : "HOLD TO TALK";
 
   const sublabel = !isConnected
-    ? "Connect above to activate Push-to-Talk"
+    ? connectionStatus === "NOT_CONFIGURED"
+      ? "Configure LiveKit in .env.local"
+      : isConnecting
+      ? "Tuning into group channel..."
+      : "Channel offline — tap Retry above"
     : isTransmitting
-    ? "Live on channel — release to end"
+    ? "Speaking to convoy — release to stop"
     : isRequesting
-    ? "Acquiring exclusive speaking floor..."
+    ? "Opening channel..."
     : isReleasing
-    ? "Closing microphone..."
+    ? "Closing mic..."
     : isBusy
-    ? `${activeSpeakerName || "Another driver"} has the channel`
+    ? `${activeSpeakerName || "Driver"} is speaking`
     : isError
-    ? "Tap & hold again to retry"
+    ? "Press & hold again to talk"
     : "Press & hold or hold Spacebar";
 
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -100,6 +112,69 @@ export function PushToTalkButton({
     }
   };
 
+  if (variant === "pill") {
+    return (
+      <button
+        type="button"
+        disabled={!isInteractive}
+        aria-pressed={isTransmitting}
+        aria-label={`${label}. ${sublabel}`}
+        onPointerDown={handlePointerDown}
+        onPointerUp={handlePointerUpOrCancel}
+        onPointerCancel={handlePointerUpOrCancel}
+        onLostPointerCapture={() => onPressEnd()}
+        onBlur={() => onPressEnd()}
+        onKeyDown={handleKeyDown}
+        onKeyUp={handleKeyUp}
+        onContextMenu={(e) => e.preventDefault()}
+        className={cn(
+          "touch-none select-none min-h-[48px] px-3.5 rounded-2xl border-2 inline-flex items-center justify-center gap-2 font-mono text-xs font-black tracking-wide uppercase transition-all duration-150 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/40",
+          !isInteractive
+            ? "bg-surface border-border text-muted-foreground opacity-55 cursor-not-allowed"
+            : isTransmitting
+            ? "bg-primary border-primary text-background scale-[0.97] shadow-[0_0_24px_rgba(54,201,149,0.55)]"
+            : isRequesting
+            ? "bg-info/20 border-info text-info"
+            : isBusy
+            ? "bg-warning/15 border-warning/70 text-warning"
+            : isError
+            ? "bg-destructive/15 border-destructive/70 text-destructive"
+            : "bg-surface-elevated border-primary/60 text-foreground hover:border-primary active:scale-[0.97]",
+          className
+        )}
+      >
+        {!isInteractive ? (
+          isConnecting ? (
+            <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+          ) : (
+            <MicOff className="h-4 w-4 shrink-0" />
+          )
+        ) : isRequesting || isReleasing ? (
+          <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+        ) : isTransmitting ? (
+          <Radio className="h-4 w-4 animate-pulse shrink-0" />
+        ) : isBusy ? (
+          <MicOff className="h-4 w-4 shrink-0" />
+        ) : isError ? (
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+        ) : (
+          <Mic className="h-4 w-4 text-primary shrink-0" />
+        )}
+        <span className="whitespace-nowrap">
+          {isTransmitting
+            ? "TALKING"
+            : isRequesting
+            ? "WAIT..."
+            : isBusy
+            ? "BUSY"
+            : isConnecting
+            ? "TUNING"
+            : "HOLD PTT"}
+        </span>
+      </button>
+    );
+  }
+
   return (
     <div className={cn("flex flex-col items-center gap-3 select-none", className)}>
       <div className="relative flex items-center justify-center">
@@ -138,7 +213,7 @@ export function PushToTalkButton({
             "relative touch-none select-none rounded-full border-2 flex flex-col items-center justify-center transition-all duration-150 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/50",
             compact
               ? "h-24 w-24 min-h-[96px] min-w-[96px]"
-              : "h-28 w-28 sm:h-32 sm:w-32 min-h-[112px] min-w-[112px]",
+              : "h-32 w-32 sm:h-36 sm:w-36 min-h-[128px] min-w-[128px]",
             !isInteractive
               ? "bg-surface border-border text-muted-foreground opacity-50 cursor-not-allowed"
               : isTransmitting
@@ -153,7 +228,11 @@ export function PushToTalkButton({
           )}
         >
           {!isInteractive ? (
-            <MicOff className={cn(compact ? "h-7 w-7" : "h-9 w-9", "text-muted-foreground")} />
+            isConnecting ? (
+              <Loader2 className={cn(compact ? "h-7 w-7" : "h-9 w-9", "animate-spin text-info")} />
+            ) : (
+              <MicOff className={cn(compact ? "h-7 w-7" : "h-9 w-9", "text-muted-foreground")} />
+            )
           ) : isRequesting || isReleasing ? (
             <Loader2 className={cn(compact ? "h-7 w-7" : "h-9 w-9", "animate-spin")} />
           ) : isTransmitting ? (
@@ -173,6 +252,8 @@ export function PushToTalkButton({
               ? "WAIT..."
               : isBusy
               ? "BUSY"
+              : isConnecting
+              ? "TUNING"
               : "PTT"}
           </span>
         </button>
