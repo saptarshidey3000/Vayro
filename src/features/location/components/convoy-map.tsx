@@ -32,6 +32,7 @@ export interface ConvoyMapProps {
   currentMemberId: string | null;
   myLocation: LocationCoordinates | null;
   selectedMemberId: string | null;
+  speakingMemberId?: string | null;
   focusRequest?: { memberId: string; nonce: number } | null;
   nowMs: number;
   onSelectMember: (memberId: string | null) => void;
@@ -54,6 +55,7 @@ function buildMarkerElement(
   location: MemberLocation,
   isCurrentUser: boolean,
   isSelected: boolean,
+  isSpeaking: boolean,
   nowMs: number,
   onClick: () => void
 ): HTMLButtonElement {
@@ -80,7 +82,7 @@ function buildMarkerElement(
     "padding:0;",
     "cursor:pointer;",
     "touch-action:manipulation;",
-    `z-index:${isCurrentUser ? 30 : isSelected ? 25 : 20};`,
+    `z-index:${isSpeaking ? 35 : isCurrentUser ? 30 : isSelected ? 25 : 20};`,
   ].join("");
 
   button.addEventListener("click", (e) => {
@@ -94,16 +96,17 @@ function buildMarkerElement(
     wrapper.style.cssText =
       "position:relative;width:44px;height:44px;display:flex;align-items:center;justify-content:center;";
 
-    // Accuracy / GPS aura halo
+    // Accuracy / GPS or active transmit aura halo
     const halo = document.createElement("div");
     halo.style.cssText = [
       "position:absolute;",
       "inset:4px;",
       "border-radius:9999px;",
-      freshness === "STALE"
-        ? "background:rgba(239,104,104,0.22);"
-        : "background:rgba(59,130,246,0.22);",
-      "border:1px solid rgba(96,165,250,0.45);",
+      isSpeaking
+        ? "background:rgba(54,201,149,0.34);border:2px solid #36C995;"
+        : freshness === "STALE"
+        ? "background:rgba(239,104,104,0.22);border:1px solid rgba(96,165,250,0.45);"
+        : "background:rgba(59,130,246,0.22);border:1px solid rgba(96,165,250,0.45);",
     ].join("");
     wrapper.appendChild(halo);
 
@@ -147,14 +150,15 @@ function buildMarkerElement(
   }
 
   // Crew vehicle pin (circular emblem + floating name badge below)
-  const ringColor =
-    freshness === "STALE"
-      ? "#EF6868"
-      : freshness === "DELAYED"
-      ? "#F0B65B"
-      : isSelected
-      ? "#FFFFFF"
-      : accent;
+  const ringColor = isSpeaking
+    ? "#F0B65B"
+    : freshness === "STALE"
+    ? "#EF6868"
+    : freshness === "DELAYED"
+    ? "#F0B65B"
+    : isSelected
+    ? "#FFFFFF"
+    : accent;
 
   const pinCircle = document.createElement("div");
   pinCircle.style.cssText = [
@@ -167,7 +171,9 @@ function buildMarkerElement(
     "display:flex;",
     "align-items:center;",
     "justify-content:center;",
-    isSelected
+    isSpeaking
+      ? "transform:scale(1.18);box-shadow:0 0 0 5px rgba(240,182,91,0.38),0 6px 16px rgba(0,0,0,0.75);"
+      : isSelected
       ? "transform:scale(1.12);box-shadow:0 0 0 4px rgba(54,201,149,0.35),0 6px 14px rgba(0,0,0,0.7);"
       : "box-shadow:0 3px 10px rgba(0,0,0,0.65);",
     freshness === "STALE" ? "opacity:0.68;" : "opacity:1;",
@@ -241,6 +247,7 @@ export function ConvoyMap({
   currentMemberId,
   myLocation,
   selectedMemberId,
+  speakingMemberId = null,
   focusRequest,
   nowMs,
   onSelectMember,
@@ -567,6 +574,7 @@ export function ConvoyMap({
         location,
         member.id === currentMemberId,
         member.id === selectedMemberId,
+        member.id === speakingMemberId,
         nowMs,
         () => onSelectMemberRef.current(member.id)
       );
@@ -584,7 +592,7 @@ export function ConvoyMap({
       fitConvoyBounds();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [markerRenderSignature, currentMemberId, selectedMemberId, mapReady]);
+  }, [markerRenderSignature, currentMemberId, selectedMemberId, speakingMemberId, mapReady]);
 
   const hasCurrentUserFix = Boolean(getSelfLngLat());
 

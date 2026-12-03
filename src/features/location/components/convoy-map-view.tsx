@@ -94,6 +94,7 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
     connectionStatus: radioConnectionStatus,
     floorState: radioFloorState,
     canPlaybackAudio: canPlaybackRadioAudio,
+    connect: retryRadioConnect,
     enableAudioPlayback: enableRadioAudioPlayback,
     refreshFloor: refreshRadioFloor,
   } = useLivekitRoom({
@@ -374,6 +375,9 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
           currentMemberId={currentMember.id}
           myLocation={myLocation}
           selectedMemberId={activeSelectedMember?.id ?? null}
+          speakingMemberId={
+            radioFloorState?.isTransmitting ? radioFloorState.speakerMemberId : null
+          }
           focusRequest={focusRequest}
           nowMs={nowMs}
           onSelectMember={setSelectedMemberId}
@@ -420,6 +424,26 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
           </div>
         </div>
       </header>
+
+      {/* Floating Walkie-Talkie Live Voice Toast When Someone Is Speaking */}
+      {radioFloorState?.isTransmitting && radioFloorState.speakerCallsign && (
+        <div className="absolute top-[max(4.75rem,calc(env(safe-area-inset-top)+4rem))] left-1/2 -translate-x-1/2 z-20 pointer-events-none px-3">
+          <div
+            className={`px-3.5 py-1.5 rounded-full border backdrop-blur-xl shadow-lg inline-flex items-center gap-2 text-xs font-mono font-bold ${
+              radioFloorState.speakerMemberId === currentMember.id
+                ? "border-primary/70 bg-primary/20 text-primary"
+                : "border-warning/70 bg-warning/20 text-warning"
+            }`}
+          >
+            <Radio className="h-3.5 w-3.5 animate-pulse shrink-0" />
+            <span className="truncate max-w-[200px]">
+              {radioFloorState.speakerMemberId === currentMember.id
+                ? "YOU ARE ON AIR"
+                : `${radioFloorState.speakerCallsign} SPEAKING`}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Floating GPS / Permission Alert Banner */}
       {(permissionState === "PERMISSION_DENIED" ||
@@ -506,20 +530,38 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
                 </Button>
               )}
 
-              <Link
-                href={`/room/${room.code}/radio`}
+              <button
+                type="button"
+                onClick={() => {
+                  if (
+                    radioConnectionStatus === "ERROR" ||
+                    radioConnectionStatus === "DISCONNECTED"
+                  ) {
+                    void retryRadioConnect();
+                  }
+                }}
                 className={`min-h-[44px] inline-flex items-center gap-1.5 px-2.5 rounded-xl border text-[11px] font-mono font-bold truncate max-w-[165px] transition-colors ${
                   radioFloorState?.isTransmitting
                     ? radioFloorState.speakerMemberId === currentMember.id
                       ? "border-primary/60 bg-primary/15 text-primary"
                       : "border-warning/60 bg-warning/15 text-warning"
-                    : "border-border bg-surface-elevated text-muted-foreground hover:text-foreground"
+                    : radioConnectionStatus === "CONNECTED"
+                    ? "border-primary/30 bg-primary/10 text-primary cursor-default"
+                    : radioConnectionStatus === "ERROR" ||
+                      radioConnectionStatus === "DISCONNECTED"
+                    ? "border-destructive/50 bg-destructive/10 text-destructive hover:bg-destructive/20"
+                    : "border-border bg-surface-elevated text-muted-foreground cursor-default"
                 }`}
-                title="Open full-screen Walkie-Talkie"
+                title={
+                  radioConnectionStatus === "ERROR" ||
+                  radioConnectionStatus === "DISCONNECTED"
+                    ? "Tap to retry Walkie-Talkie connection"
+                    : "Group Walkie-Talkie status"
+                }
               >
                 <Radio
                   className={`h-3.5 w-3.5 shrink-0 ${
-                    radioFloorState?.isTransmitting ? "animate-pulse" : "text-primary"
+                    radioFloorState?.isTransmitting ? "animate-pulse" : ""
                   }`}
                 />
                 <span className="truncate">
@@ -531,9 +573,12 @@ export function ConvoyMapView({ roomCode }: ConvoyMapViewProps) {
                     ? "CH 01 LIVE"
                     : radioConnectionStatus === "NOT_CONFIGURED"
                     ? "RADIO UNSET"
-                    : "WALKIE"}
+                    : radioConnectionStatus === "ERROR" ||
+                      radioConnectionStatus === "DISCONNECTED"
+                    ? "RETRY RADIO"
+                    : "TUNING..."}
                 </span>
-              </Link>
+              </button>
             </div>
           </div>
 

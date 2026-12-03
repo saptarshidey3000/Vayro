@@ -34,7 +34,6 @@ import {
   RotateCw,
   X,
   Map as MapIcon,
-  Radio,
 } from "lucide-react";
 
 interface PageProps {
@@ -517,7 +516,7 @@ export default function RoomLobbyPage({ params }: PageProps) {
             </div>
           </Card>
 
-          {/* Live Convoy Map Entry Card */}
+          {/* Unified Convoy Map & Walkie-Talkie Cockpit Entry Card */}
           <Card className="p-4 border-primary/30 bg-surface-elevated/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className="h-11 w-11 rounded-xl bg-primary/15 border border-primary/40 flex items-center justify-center text-primary shrink-0">
@@ -525,10 +524,10 @@ export default function RoomLobbyPage({ params }: PageProps) {
               </div>
               <div className="min-w-0">
                 <h2 className="text-sm font-bold text-foreground truncate">
-                  Live Convoy Map & GPS Sharing
+                  Convoy Map & Walkie-Talkie
                 </h2>
                 <p className="text-[11px] text-muted-foreground truncate">
-                  View live crew positions, Haversine gaps, and opt in to share GPS.
+                  Live crew map, GPS sharing, and built-in Push-to-Talk radio in one screen.
                 </p>
               </div>
             </div>
@@ -539,35 +538,7 @@ export default function RoomLobbyPage({ params }: PageProps) {
                 className="w-full sm:w-auto min-h-[48px] font-bold shadow-glow"
                 leftIcon={<MapIcon className="h-4 w-4" />}
               >
-                Open Convoy Map
-              </Button>
-            </Link>
-          </Card>
-
-          {/* Crew Radio Push-to-Talk Entry Card */}
-          <Card className="p-4 border-info/30 bg-surface-elevated/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="h-11 w-11 rounded-xl bg-info/15 border border-info/40 flex items-center justify-center text-info shrink-0">
-                <Radio className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                <h2 className="text-sm font-bold text-foreground truncate">
-                  Walkie-Talkie • Crew Radio
-                </h2>
-                <p className="text-[11px] text-muted-foreground truncate">
-                  Instant group voice channel — press & hold to talk.
-                </p>
-              </div>
-            </div>
-
-            <Link href={`/room/${room.code}/radio`} className="w-full sm:w-auto shrink-0">
-              <Button
-                size="lg"
-                variant="outline"
-                className="w-full sm:w-auto min-h-[48px] font-bold border-info/40 hover:bg-info/10"
-                leftIcon={<Radio className="h-4 w-4 text-info" />}
-              >
-                Open Crew Radio
+                Open Map & Radio
               </Button>
             </Link>
           </Card>
@@ -942,12 +913,10 @@ export default function RoomLobbyPage({ params }: PageProps) {
                 <span>Live Telemetry & Map Ready</span>
               </div>
               <p className="text-muted-foreground leading-relaxed">
-                Proceed to the <strong>Live Convoy Map</strong> to view crew positions,
-                straight-line distances, freshness indicators, and opt into GPS sharing—or open{" "}
-                <strong>Crew Radio</strong> for live Push-to-Talk voice.
+                Proceed to the <strong>Convoy Map & Walkie-Talkie</strong> cockpit to view live crew positions, share GPS, and talk directly over Push-to-Talk without leaving the map.
               </p>
               <div className="pt-2 flex items-center gap-2 text-[11px] font-mono text-primary">
-                <span>STATUS: CONVOY MAP & CREW RADIO READY</span>
+                <span>STATUS: MAP & WALKIE-TALKIE READY</span>
               </div>
             </Card>
 
@@ -956,13 +925,9 @@ export default function RoomLobbyPage({ params }: PageProps) {
                 variant="outline"
                 size="lg"
                 className="w-full sm:flex-1 min-h-[48px]"
-                onClick={() => {
-                  setShowLaunchModal(false);
-                  router.push(`/room/${room.code}/radio`);
-                }}
-                leftIcon={<Radio className="h-4 w-4 text-info" />}
+                onClick={() => setShowLaunchModal(false)}
               >
-                Crew Radio
+                Return to Lobby
               </Button>
               <Button
                 size="lg"
@@ -973,7 +938,7 @@ export default function RoomLobbyPage({ params }: PageProps) {
                 }}
                 leftIcon={<MapIcon className="h-4 w-4" />}
               >
-                Open Convoy Map
+                Open Map & Radio
               </Button>
             </div>
           </Card>
